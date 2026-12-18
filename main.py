@@ -3208,6 +3208,8 @@ def main():
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, handle_all_messages))
 
     print("✅ Privacy Hub Bot is now running!")
+    from ph_royal_all_in_one import register_all_ph_handlers
+    register_all_ph_handlers(app)
     app.run_polling(drop_pending_updates=True)
 
 
