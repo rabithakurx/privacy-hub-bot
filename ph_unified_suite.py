@@ -22,7 +22,7 @@ DB_FILE = "ph_proof_store.json"
 BRAND_TITLE = "ᴘʀɪᴠᴀᴄʏ ʜᴜʙ"
 OWNER_ID = int(os.getenv("OWNER_ID", "8707763476"))
 BOT_USERNAME = os.getenv("BOT_USERNAME", "@rabithakurx")
-LAST_UPDATE_TS = "18 Dec 2026 · 01:44 PM IST"
+LAST_UPDATE_TS = "18 Dec 2026 · 01:56 PM IST"
 
 _SC = str.maketrans({
     "a": "ᴀ", "b": "ʙ", "c": "ᴄ", "d": "ᴅ", "e": "ᴇ", "f": "ꜰ", "g": "ɢ",
@@ -32,11 +32,11 @@ _SC = str.maketrans({
 })
 
 LAST_UPDATES = [
-    "royal aur gw royal winner/proof mein 8-digit ph code joda",
-    "royal ke naam par pdf filename aur footer mein group + bot username",
-    "har player ka name, @username, user_id aur round/win reason pdf mein",
-    "blockquote style /helpme aur /update (no html entity bugs)",
-    "owner dm (8707763476) mein /admin buttons aur /bot c cleanup",
+    "removed duplicate handlers so every command replies once",
+    "added short 8-char ph-xxxxx code for royal and gw royal proofs",
+    "match pdf named after tournament with group and bot footer",
+    "full player directory and round-by-round win audit in pdf",
+    "clean blockquote /helpme and /update with copyable commands",
 ]
 
 
@@ -67,11 +67,12 @@ def sc(text: str) -> str:
 
 def safe_slug(name: str) -> str:
     s = re.sub(r"[^A-Za-z0-9_-]+", "_", clean_text(name)).strip("_")
-    return (s[:40] or "Royal_Match")
+    return s[:40] or "Royal_Match"
 
 
 def make_ph_code() -> str:
-    return f"PH-{uuid.uuid4().hex[:8].upper()}"
+    # Total 8 chars: "PH-" + 5 chars (e.g., PH-69XGH)
+    return f"PH-{uuid.uuid4().hex[:5].upper()}"
 
 
 def _load_store() -> Dict[str, Any]:
@@ -207,7 +208,14 @@ def finalize_match_proof(
     store = _load_store()
     code = store["chats"].get(f"{chat_id}:{kind_key}")
     if not code or code not in store["by_code"]:
-        code = start_match_proof(chat_id, kind=kind_key, mode=mode, players=players, chat_title=chat_title or BRAND_TITLE, bot_username=bot_username or BOT_USERNAME)
+        code = start_match_proof(
+            chat_id,
+            kind=kind_key,
+            mode=mode,
+            players=players,
+            chat_title=chat_title or BRAND_TITLE,
+            bot_username=bot_username or BOT_USERNAME,
+        )
         store = _load_store()
     rec = store["by_code"][code]
     now_str = datetime.now().strftime("%d-%m-%Y %I:%M %p")
@@ -237,8 +245,7 @@ def format_winner_card(code: str, mode: str, winner: str, prize: str = "-") -> s
         f"<blockquote>"
         f"<b>{escape(sc('winner'))}:</b> {escape(clean_text(winner))}\n"
         f"<b>{escape(sc('prize'))}:</b> {escape(clean_text(prize))}\n"
-        f"<b>{escape(sc('code'))}:</b> <code>{escape(code)}</code>\n"
-        f"<b>{escape(sc('verify'))}:</b> <code>/verify {escape(code)}</code>"
+        f"<b>{escape(sc('code'))}:</b> <code>{escape(code)}</code>"
         f"</blockquote>"
     )
 
@@ -280,7 +287,7 @@ def build_match_pdf(code: str) -> str:
     clean_code = clean_text(code).strip().upper()
     store = _load_store()
     rec = store.get("by_code", {}).get(clean_code) or {
-        "code": clean_code or "PH-00000000",
+        "code": clean_code or "PH-00000",
         "mode": "Royal Tournament",
         "chat_title": BRAND_TITLE,
         "bot_username": BOT_USERNAME,
@@ -376,25 +383,30 @@ def build_help_html() -> str:
     return (
         f"<b>{escape(sc(BRAND_TITLE))}</b> — <code>/helpme</code>\n"
         f"<blockquote>"
-        f"<b>{escape(sc('royal & gw royal'))}</b>\n"
-        f"• <code>/royal</code> — {escape(sc('start royal'))}\n"
-        f"• <code>/gwroyal</code> — {escape(sc('start gw royal'))}\n"
-        f"• <code>/proofroyal</code> — {escape(sc('royal logs & pdf'))}\n"
-        f"• <code>/proofgw</code> — {escape(sc('gw royal logs & pdf'))}\n"
-        f"• <code>/verify PH-CODE</code> — {escape(sc('download match pdf'))}\n"
+        f"<b>{escape(sc('royal tournament'))}</b>\n"
+        f"• <code>/royal</code> — {escape(sc('start a new royal tournament'))}\n"
+        f"• <code>/proofroyal</code> — {escape(sc('view royal logs with ph codes'))}\n"
+        f"• <code>/proofroyal 1</code> — {escape(sc('download latest royal audit pdf'))}\n"
         f"</blockquote>"
         f"<blockquote>"
-        f"<b>{escape(sc('7 up down'))}</b>\n"
+        f"<b>{escape(sc('gw royal tournament'))}</b>\n"
+        f"• <code>/gwroyal</code> — {escape(sc('start giveaway royal match'))}\n"
+        f"• <code>/proofgw</code> — {escape(sc('view gw royal logs with ph codes'))}\n"
+        f"• <code>/proofgw 1</code> — {escape(sc('download latest gw royal pdf'))}\n"
+        f"</blockquote>"
+        f"<blockquote>"
+        f"<b>{escape(sc('verify & 7 up down'))}</b>\n"
+        f"• <code>/verify PH-69XGH</code> — {escape(sc('get full match pdf by 8-char code'))}\n"
         f"• <code>/7up 10 high</code> — {escape(sc('low 2-6 · high 8-12 · exact 7'))}\n"
         f"• <code>/7up 10 high me</code> — {escape(sc('roll your own dice'))}\n"
         f"</blockquote>"
         f"<blockquote>"
-        f"<b>{escape(sc('pban & control'))}</b>\n"
-        f"• <code>/pban @user reason</code> — {escape(sc('global/group pban'))}\n"
-        f"• <code>/punban @user</code> — {escape(sc('remove pban'))}\n"
-        f"• <code>/admin</code> — {escape(sc('owner dm panel'))}\n"
-        f"• <code>/bot c</code> — {escape(sc('clean bot msgs'))}\n"
-        f"• <code>/update</code> — {escape(sc('last update & time'))}\n"
+        f"<b>{escape(sc('pban, updates & admin'))}</b>\n"
+        f"• <code>/pban @user reason</code> — {escape(sc('permanent ban in group'))}\n"
+        f"• <code>/punban @user</code> — {escape(sc('remove permanent ban'))}\n"
+        f"• <code>/update</code> — {escape(sc('last update and timestamp'))}\n"
+        f"• <code>/admin</code> — {escape(sc('owner dm control panel'))}\n"
+        f"• <code>/bot c</code> — {escape(sc('clean recent bot messages'))}\n"
         f"</blockquote>"
     )
 
@@ -444,16 +456,23 @@ async def _send_proof_list(update: Update, context: ContextTypes.DEFAULT_TYPE, k
     store = _load_store()
     entries = list(reversed(store.get(kind, [])[-10:]))
     if not entries:
-        code = start_match_proof(update.effective_chat.id, kind=kind, chat_title=update.effective_chat.title or BRAND_TITLE, bot_username=f"@{context.bot.username}" if context.bot.username else BOT_USERNAME)
+        code = start_match_proof(
+            update.effective_chat.id,
+            kind=kind,
+            chat_title=update.effective_chat.title or BRAND_TITLE,
+            bot_username=f"@{context.bot.username}" if context.bot.username else BOT_USERNAME,
+        )
         entries = [_load_store()["by_code"][code]]
     lines = []
     for i, rec in enumerate(entries, 1):
         code = rec["code"]
-        lines.append(f"{i}. <code>{escape(code)}</code> · {escape(rec.get('created_at',''))} · 🏆 {escape(rec.get('winner','-'))}")
+        lines.append(
+            f"{i}. {escape(rec.get('mode','Royal'))} · {escape(rec.get('created_at',''))}\n"
+            f"   {escape(sc('winner'))}: {escape(rec.get('winner','-'))} · <code>{escape(code)}</code>"
+        )
     title = "gw royal proof logs" if kind == "gw" else "royal proof logs"
-    cmd_name = "/proofgw" if kind == "gw" else "/proofroyal"
     msg = await update.message.reply_text(
-        f"<b>{escape(sc(title))}</b>\n<blockquote>" + "\n".join(lines) + f"</blockquote>\n<code>{cmd_name} 1</code> / <code>/verify PH-CODE</code>",
+        f"<b>{escape(sc(title))}</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>",
         parse_mode=ParseMode.HTML,
     )
     track_msg(context, msg.chat_id, msg.message_id)
@@ -503,8 +522,8 @@ async def cmd_verify(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if not update.message:
         return
     code = clean_text(context.args[0]).upper() if context.args else ""
-    if not re.fullmatch(r"PH-[A-Z0-9]{5,12}", code):
-        await update.message.reply_text("Usage: <code>/verify PH-1A2B3C4D</code>", parse_mode=ParseMode.HTML)
+    if not re.fullmatch(r"PH-[A-Z0-9]{4,10}", code):
+        await update.message.reply_text("Usage: <code>/verify PH-69XGH</code>", parse_mode=ParseMode.HTML)
         return
     pdf_path = build_match_pdf(code)
     with open(pdf_path, "rb") as fh:
@@ -534,7 +553,11 @@ async def cmd_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_owner(update):
         await update.message.reply_text("Owner only.")
         return
-    msg = await update.message.reply_text(f"<b>{escape(sc(BRAND_TITLE))}</b> — <code>/admin</code>", parse_mode=ParseMode.HTML, reply_markup=owner_keyboard())
+    msg = await update.message.reply_text(
+        f"<b>{escape(sc(BRAND_TITLE))}</b> — <code>/admin</code>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=owner_keyboard(),
+    )
     track_msg(context, msg.chat_id, msg.message_id)
 
 
@@ -584,13 +607,13 @@ async def cb_owner_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 def register_ph_unified_suite(application) -> None:
-    application.add_handler(CommandHandler("proofroyal", cmd_proofroyal), group=40)
-    application.add_handler(CommandHandler("proofgw", cmd_proofgw), group=40)
-    application.add_handler(CommandHandler("verify", cmd_verify), group=40)
-    application.add_handler(CommandHandler(["help", "helpme", "Helpme"], cmd_help), group=40)
-    application.add_handler(CommandHandler("update", cmd_update), group=40)
-    application.add_handler(CommandHandler("admin", cmd_admin), group=40)
-    application.add_handler(CommandHandler("bot", cmd_bot_clean), group=40)
-    application.add_handler(CallbackQueryHandler(cb_owner_panel, pattern="^ph_u_"), group=40)
-    application.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & filters.Regex(r"(?i)^/?update$"), cmd_update), group=40)
-    application.add_handler(MessageHandler(filters.TEXT & filters.Regex(r"(?i)^/?bot\s+(c|see)$"), cmd_bot_clean), group=40)
+    application.add_handler(CommandHandler("proofroyal", cmd_proofroyal), group=10)
+    application.add_handler(CommandHandler("proofgw", cmd_proofgw), group=10)
+    application.add_handler(CommandHandler("verify", cmd_verify), group=10)
+    application.add_handler(CommandHandler(["help", "helpme", "Helpme"], cmd_help), group=10)
+    application.add_handler(CommandHandler("update", cmd_update), group=10)
+    application.add_handler(CommandHandler("admin", cmd_admin), group=10)
+    application.add_handler(CommandHandler("bot", cmd_bot_clean), group=10)
+    application.add_handler(CallbackQueryHandler(cb_owner_panel, pattern="^ph_u_"), group=10)
+    application.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & filters.Regex(r"(?i)^/?update$"), cmd_update), group=10)
+    application.add_handler(MessageHandler(filters.TEXT & filters.Regex(r"(?i)^/?bot\s+(c|see)$"), cmd_bot_clean), group=10)
