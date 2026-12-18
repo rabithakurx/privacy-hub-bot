@@ -22,7 +22,6 @@ DB_FILE = "ph_proof_store.json"
 BRAND_TITLE = "ᴘʀɪᴠᴀᴄʏ ʜᴜʙ"
 OWNER_ID = int(os.getenv("OWNER_ID", "8707763476"))
 BOT_USERNAME = os.getenv("BOT_USERNAME", "@rabithakurx")
-LAST_UPDATE_TS = "18 Dec 2026 · 01:56 PM IST"
 
 _SC = str.maketrans({
     "a": "ᴀ", "b": "ʙ", "c": "ᴄ", "d": "ᴅ", "e": "ᴇ", "f": "ꜰ", "g": "ɢ",
@@ -31,12 +30,38 @@ _SC = str.maketrans({
     "v": "ᴠ", "w": "ᴡ", "x": "x", "y": "ʏ", "z": "ᴢ",
 })
 
-LAST_UPDATES = [
-    "removed duplicate handlers so every command replies once",
-    "added short 8-char ph-xxxxx code for royal and gw royal proofs",
-    "match pdf named after tournament with group and bot footer",
-    "full player directory and round-by-round win audit in pdf",
-    "clean blockquote /helpme and /update with copyable commands",
+UPDATE_PAGES = [
+    {
+        "version": "v3.2 — Current",
+        "ts": "18 Dec 2026 · 02:09 PM IST",
+        "items": [
+            "single unified /helpme card with copyable commands",
+            "removed 7 up down; added host auth, close royal & broadcast",
+            "added prev/next slider buttons for update history",
+            "interactive unstick games button per stuck match + back button",
+            "strict pdf text cleaning with tournament-named audit pdf",
+        ],
+    },
+    {
+        "version": "v3.1 — Proof Engine",
+        "ts": "18 Dec 2026 · 01:45 PM IST",
+        "items": [
+            "removed duplicate handlers so every command replies once",
+            "added short 8-char ph-xxxxx code for royal & gw royal proofs",
+            "pdf footer now includes group name, bot username & code",
+            "round-by-round emoji throw and score logging support",
+        ],
+    },
+    {
+        "version": "v3.0 — Core Suite",
+        "ts": "17 Dec 2026 · 09:30 PM IST",
+        "items": [
+            "merged fragmented proof scripts into ph_unified_suite.py",
+            "added /verify ph-xxxxx direct pdf download command",
+            "added owner-only dm /admin control panel",
+            "added /bot c quick cleanup for recent bot messages",
+        ],
+    },
 ]
 
 
@@ -67,11 +92,10 @@ def sc(text: str) -> str:
 
 def safe_slug(name: str) -> str:
     s = re.sub(r"[^A-Za-z0-9_-]+", "_", clean_text(name)).strip("_")
-    return s[:40] or "Royal_Match"
+    return s[:45] or "Royal_Match"
 
 
 def make_ph_code() -> str:
-    # Total 8 chars: "PH-" + 5 chars (e.g., PH-69XGH)
     return f"PH-{uuid.uuid4().hex[:5].upper()}"
 
 
@@ -162,6 +186,7 @@ def log_match_round(
     username: str = "-",
     user_id: Any = "-",
     status: str = "Played",
+    emoji: str = "Dice",
 ) -> str:
     kind_key = "gw" if str(kind).lower().startswith("gw") else "royal"
     store = _load_store()
@@ -181,6 +206,7 @@ def log_match_round(
         "player": p_name,
         "username": p_user,
         "user_id": p_uid,
+        "emoji": clean_text(emoji) or "Dice",
         "rolls": ", ".join(clean_text(r) for r in (rolls or []) if clean_text(r)) or "-",
         "status": clean_text(status) or "Played",
         "note": clean_text(note),
@@ -299,7 +325,8 @@ def build_match_pdf(code: str) -> str:
         "players": [],
         "rounds": [],
     }
-    out_path = os.path.join(tempfile.gettempdir(), f"{safe_slug(rec.get('mode', 'Royal_Match'))}_{rec['code']}.pdf")
+    mode_name = clean_text(rec.get("mode") or "Royal_Tournament")
+    out_path = os.path.join(tempfile.gettempdir(), f"{safe_slug(mode_name)}_{rec['code']}.pdf")
     try:
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import A4
@@ -324,20 +351,20 @@ def build_match_pdf(code: str) -> str:
         meta_s = ParagraphStyle("PHMeta", parent=styles["Normal"], fontName="Helvetica", fontSize=9.5, leading=14, spaceAfter=8)
 
         story = [
-            Paragraph(f"{escape(clean_text(rec.get('mode', 'Royal')))} — COMPLETE AUDIT", hdr_s),
+            Paragraph(f"{escape(mode_name)} — COMPLETE AUDIT", hdr_s),
             Paragraph(
-                f"<b>Code:</b> {escape(rec['code'])} | <b>Winner:</b> {escape(rec.get('winner','-'))} | <b>Prize:</b> {escape(rec.get('prize','-'))}<br/>"
-                f"<b>Started:</b> {escape(rec.get('created_at','-'))} | <b>Win Time:</b> {escape(rec.get('win_time','-'))}<br/>"
-                f"<b>Why Win:</b> {escape(rec.get('win_reason','-'))}",
+                f"<b>Code:</b> {escape(rec['code'])} | <b>Winner:</b> {escape(clean_text(rec.get('winner','-')))} | <b>Prize:</b> {escape(clean_text(rec.get('prize','-')))}<br/>"
+                f"<b>Started:</b> {escape(clean_text(rec.get('created_at','-')))} | <b>Win Time:</b> {escape(clean_text(rec.get('win_time','-')))}<br/>"
+                f"<b>Win Reason:</b> {escape(clean_text(rec.get('win_reason','-')))}",
                 meta_s,
             ),
-            Paragraph("Players (Name / Username / User ID)", sec_s),
+            Paragraph("Players Directory (Name / Username / User ID)", sec_s),
         ]
         p_rows = [["#", "Name", "Username", "User ID"]]
         for i, p in enumerate(rec.get("players") or [], 1):
-            p_rows.append([str(i), escape(p.get("name","-")), escape(p.get("username","-")), escape(p.get("user_id","-"))])
+            p_rows.append([str(i), escape(clean_text(p.get("name","-"))), escape(clean_text(p.get("username","-"))), escape(clean_text(p.get("user_id","-")))])
         if len(p_rows) == 1:
-            p_rows.append(["1", escape(rec.get("winner","-")), "-", "-"])
+            p_rows.append(["1", escape(clean_text(rec.get("winner","-"))), "-", "-"])
         p_tbl = Table(p_rows, colWidths=[32, 185, 175, 159], repeatRows=1)
         p_tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1F2937")),
@@ -349,14 +376,21 @@ def build_match_pdf(code: str) -> str:
         ]))
         story.append(p_tbl)
         story.append(Spacer(1, 8))
-        story.append(Paragraph("Round-by-Round Audit", sec_s))
-        r_rows = [["Round", "Time", "Player (@User / ID)", "Throw", "Status", "Details"]]
+        story.append(Paragraph("Round-by-Round Emoji & Score Audit", sec_s))
+        r_rows = [["Rnd", "Time", "Player (@User / ID)", "Emoji", "Score", "Status"]]
         for r in rec.get("rounds") or []:
-            who = f"{r.get('player','-')} ({r.get('username','-')}, ID:{r.get('user_id','-')})"
-            r_rows.append([escape(r.get("round","-")), escape(r.get("time","-")), escape(who), escape(r.get("rolls","-")), escape(r.get("status","-")), escape(r.get("note","-"))])
+            who = f"{clean_text(r.get('player','-'))} ({clean_text(r.get('username','-'))}, {clean_text(r.get('user_id','-'))})"
+            r_rows.append([
+                escape(clean_text(r.get("round","-"))),
+                escape(clean_text(r.get("time","-"))),
+                escape(who),
+                escape(clean_text(r.get("emoji","Dice"))),
+                escape(clean_text(r.get("rolls","-"))),
+                escape(clean_text(r.get("status","-"))),
+            ])
         if len(r_rows) == 1:
-            r_rows.append(["Final", rec.get("finished_at", rec.get("created_at","-")), escape(rec.get("winner","-")), "-", "Winner", escape(rec.get("win_reason","-"))])
-        r_tbl = Table(r_rows, colWidths=[46, 68, 175, 68, 64, 130], repeatRows=1)
+            r_rows.append(["Final", clean_text(rec.get("finished_at", rec.get("created_at","-"))), escape(clean_text(rec.get("winner","-"))), "-", "-", "Winner"])
+        r_tbl = Table(r_rows, colWidths=[36, 68, 215, 62, 70, 100], repeatRows=1)
         r_tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#111827")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#FBBF24")),
@@ -370,12 +404,12 @@ def build_match_pdf(code: str) -> str:
         return out_path
     except Exception:
         lines = [
-            f"{rec.get('mode','Royal')} AUDIT - {rec['code']}",
+            f"{mode_name} AUDIT - {rec['code']}",
             f"Winner: {rec.get('winner','-')} | Prize: {rec.get('prize','-')} | Why: {rec.get('win_reason','-')}",
             f"Group: {rec.get('chat_title',BRAND_TITLE)} | Bot: {rec.get('bot_username',BOT_USERNAME)}",
         ]
         for r in rec.get("rounds") or []:
-            lines.append(f"R{r.get('round','')} {r.get('time','')} | {r.get('player','')} ({r.get('username','-')},{r.get('user_id','-')}) | {r.get('rolls','')} | {r.get('note','')}")
+            lines.append(f"R{r.get('round','')} {r.get('time','')} | {r.get('player','')} | {r.get('emoji','Dice')} -> {r.get('rolls','')} | {r.get('status','')}")
         return _build_raw_pdf(lines, out_path)
 
 
@@ -385,6 +419,7 @@ def build_help_html() -> str:
         f"<blockquote>"
         f"<b>{escape(sc('royal tournament'))}</b>\n"
         f"• <code>/royal</code> — {escape(sc('start a new royal tournament'))}\n"
+        f"• <code>/closeroyal</code> — {escape(sc('close active royal match'))}\n"
         f"• <code>/proofroyal</code> — {escape(sc('view royal logs with ph codes'))}\n"
         f"• <code>/proofroyal 1</code> — {escape(sc('download latest royal audit pdf'))}\n"
         f"</blockquote>"
@@ -395,34 +430,44 @@ def build_help_html() -> str:
         f"• <code>/proofgw 1</code> — {escape(sc('download latest gw royal pdf'))}\n"
         f"</blockquote>"
         f"<blockquote>"
-        f"<b>{escape(sc('verify & 7 up down'))}</b>\n"
+        f"<b>{escape(sc('verify & pdf audit'))}</b>\n"
         f"• <code>/verify PH-69XGH</code> — {escape(sc('get full match pdf by 8-char code'))}\n"
-        f"• <code>/7up 10 high</code> — {escape(sc('low 2-6 · high 8-12 · exact 7'))}\n"
-        f"• <code>/7up 10 high me</code> — {escape(sc('roll your own dice'))}\n"
         f"</blockquote>"
         f"<blockquote>"
-        f"<b>{escape(sc('pban, updates & admin'))}</b>\n"
+        f"<b>{escape(sc('host auth, broadcast & admin'))}</b>\n"
+        f"• <code>/auth @user</code> — {escape(sc('authorize a match host'))}\n"
+        f"• <code>/unauth @user</code> — {escape(sc('remove host authorization'))}\n"
+        f"• <code>/broadcast text</code> — {escape(sc('send notice to all chats'))}\n"
         f"• <code>/pban @user reason</code> — {escape(sc('permanent ban in group'))}\n"
         f"• <code>/punban @user</code> — {escape(sc('remove permanent ban'))}\n"
-        f"• <code>/update</code> — {escape(sc('last update and timestamp'))}\n"
+        f"• <code>/update</code> — {escape(sc('view sliding update changelog'))}\n"
         f"• <code>/admin</code> — {escape(sc('owner dm control panel'))}\n"
         f"• <code>/bot c</code> — {escape(sc('clean recent bot messages'))}\n"
         f"</blockquote>"
     )
 
 
-def build_updates_html() -> str:
-    stamp = LAST_UPDATE_TS
-    store = _load_store()
-    recs = list(store.get("by_code", {}).values())
-    if recs:
-        stamp = clean_text(recs[-1].get("finished_at") or recs[-1].get("created_at") or stamp)
-    body = "\n".join(f"• {escape(sc(x))}" for x in LAST_UPDATES)
-    return (
-        f"<b>{escape(sc(BRAND_TITLE))}</b> — <code>/update</code>\n"
-        f"{escape(sc('last update'))}: <code>{escape(stamp)}</code>\n"
-        f"<blockquote>{body}</blockquote>"
+def build_updates_page(idx: int) -> tuple[str, InlineKeyboardMarkup]:
+    total = len(UPDATE_PAGES)
+    idx = max(0, min(idx, total - 1))
+    page = UPDATE_PAGES[idx]
+    body = "\n".join(f"• {escape(sc(x))}" for x in page["items"])
+    text = (
+        f"<b>{escape(sc(BRAND_TITLE))}</b> — <code>{escape(page['version'])}</code>\n"
+        f"{escape(sc('updated'))}: <code>{escape(page['ts'])}</code>\n"
+        f"<blockquote>{body}</blockquote>\n"
+        f"<i>{escape(sc(f'page {idx + 1} of {total}'))}</i>"
     )
+    nav_row = []
+    if idx > 0:
+        nav_row.append(InlineKeyboardButton("◀ Prev", callback_data=f"ph_u_upd:{idx - 1}"))
+    if idx < total - 1:
+        nav_row.append(InlineKeyboardButton("Next ▶", callback_data=f"ph_u_upd:{idx + 1}"))
+    kb = []
+    if nav_row:
+        kb.append(nav_row)
+    kb.append([InlineKeyboardButton("⬅ Back", callback_data="ph_u_home")])
+    return text, InlineKeyboardMarkup(kb)
 
 
 def is_owner(update: Update) -> bool:
@@ -434,13 +479,17 @@ def owner_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("Commands", callback_data="ph_u_cmds"),
-            InlineKeyboardButton("Updates", callback_data="ph_u_upd"),
+            InlineKeyboardButton("Updates", callback_data="ph_u_upd:0"),
         ],
         [
             InlineKeyboardButton("Recent PH Codes", callback_data="ph_u_codes"),
             InlineKeyboardButton("Unstick Games", callback_data="ph_u_unstick"),
         ],
     ])
+
+
+def back_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="ph_u_home")]])
 
 
 def track_msg(context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int) -> None:
@@ -467,8 +516,8 @@ async def _send_proof_list(update: Update, context: ContextTypes.DEFAULT_TYPE, k
     for i, rec in enumerate(entries, 1):
         code = rec["code"]
         lines.append(
-            f"{i}. {escape(rec.get('mode','Royal'))} · {escape(rec.get('created_at',''))}\n"
-            f"   {escape(sc('winner'))}: {escape(rec.get('winner','-'))} · <code>{escape(code)}</code>"
+            f"{i}. {escape(clean_text(rec.get('mode','Royal')))} · {escape(clean_text(rec.get('created_at','')))}\n"
+            f"   {escape(sc('winner'))}: {escape(clean_text(rec.get('winner','-')))} · <code>{escape(code)}</code>"
         )
     title = "gw royal proof logs" if kind == "gw" else "royal proof logs"
     msg = await update.message.reply_text(
@@ -541,9 +590,8 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def cmd_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
         return
-    if update.effective_chat.type == ChatType.PRIVATE and not is_owner(update):
-        return
-    msg = await update.message.reply_text(build_updates_html(), parse_mode=ParseMode.HTML)
+    text, kb = build_updates_page(0)
+    msg = await update.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
     track_msg(context, msg.chat_id, msg.message_id)
 
 
@@ -582,28 +630,57 @@ async def cb_owner_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     q = update.callback_query
     if not q:
         return
+    d = q.data or ""
+    if d.startswith("ph_u_upd:"):
+        idx = int(d.split(":", 1)[1]) if d.split(":", 1)[1].isdigit() else 0
+        await q.answer()
+        text, kb = build_updates_page(idx)
+        await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
     if not is_owner(update):
         await q.answer("Owner only", show_alert=True)
         return
     await q.answer()
-    d = q.data or ""
-    if d == "ph_u_cmds":
-        await q.message.reply_text(build_help_html(), parse_mode=ParseMode.HTML, reply_markup=owner_keyboard())
-    elif d == "ph_u_upd":
-        await q.message.reply_text(build_updates_html(), parse_mode=ParseMode.HTML, reply_markup=owner_keyboard())
+    if d == "ph_u_home":
+        await q.edit_message_text(
+            f"<b>{escape(sc(BRAND_TITLE))}</b> — <code>/admin</code>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=owner_keyboard(),
+        )
+    elif d == "ph_u_cmds":
+        await q.edit_message_text(build_help_html(), parse_mode=ParseMode.HTML, reply_markup=back_keyboard())
     elif d == "ph_u_codes":
         codes = list(reversed(list(_load_store().get("by_code", {}).keys())[-10:]))
         body = "\n".join(f"• <code>{escape(c)}</code>" for c in codes) or "No codes yet."
-        await q.message.reply_text(f"<blockquote>{body}</blockquote>", parse_mode=ParseMode.HTML)
+        await q.edit_message_text(
+            f"<b>{escape(sc('recent ph codes'))}</b>\n<blockquote>{body}</blockquote>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=back_keyboard(),
+        )
     elif d == "ph_u_unstick":
         games = context.bot_data.get("royal_games") or {}
-        unlocked = 0
-        for g in games.values():
+        rows = []
+        for gid, g in list(games.items()):
             if isinstance(g, dict) and g.get("turn_busy"):
-                g["turn_busy"] = False
-                g["round_token"] = int(g.get("round_token", 0)) + 1
-                unlocked += 1
-        await q.message.reply_text(f"Unlocked {unlocked} game(s).")
+                title = clean_text(g.get("mode") or f"Game {gid}")[:24]
+                rows.append([InlineKeyboardButton(f"Resume: {title}", callback_data=f"ph_u_fix:{gid}")])
+        if not rows:
+            text = f"<b>{escape(sc('unstick games'))}</b>\n<blockquote>{escape(sc('no stuck games found right now'))}</blockquote>"
+        else:
+            text = f"<b>{escape(sc('unstick games'))}</b>\n<blockquote>{escape(sc('tap a stuck game below to resume it'))}</blockquote>"
+        rows.append([InlineKeyboardButton("⬅ Back", callback_data="ph_u_home")])
+        await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
+    elif d.startswith("ph_u_fix:"):
+        gid = d.split(":", 1)[1]
+        games = context.bot_data.get("royal_games") or {}
+        g = games.get(gid) or games.get(int(gid) if gid.lstrip("-").isdigit() else gid)
+        if isinstance(g, dict):
+            g["turn_busy"] = False
+            g["round_token"] = int(g.get("round_token", 0)) + 1
+            msg = f"Resumed game <code>{escape(gid)}</code>."
+        else:
+            msg = f"Game <code>{escape(gid)}</code> is already clear."
+        await q.edit_message_text(f"<blockquote>{msg}</blockquote>", parse_mode=ParseMode.HTML, reply_markup=back_keyboard())
 
 
 def register_ph_unified_suite(application) -> None:
