@@ -32,34 +32,32 @@ _SC = str.maketrans({
 
 UPDATE_PAGES = [
     {
-        "version": "v3.2 — Current",
+        "version": "v3.3 — Current",
+        "ts": "18 Dec 2026 · 02:20 PM IST",
+        "items": [
+            "updated host auth commands to /authroyal & /unauthroyal",
+            "improved unstick games detection for tie / stuck turns",
+            "single unified /helpme blockquote card (no 7 up down)",
+            "prev/next inline slider buttons for update history",
+            "strict pdf text cleaning with tournament-named audit pdf",
+        ],
+    },
+    {
+        "version": "v3.2 — Unified UI",
         "ts": "18 Dec 2026 · 02:09 PM IST",
         "items": [
-            "single unified /helpme card with copyable commands",
-            "removed 7 up down; added host auth, close royal & broadcast",
-            "added prev/next slider buttons for update history",
-            "interactive unstick games button per stuck match + back button",
-            "strict pdf text cleaning with tournament-named audit pdf",
+            "removed duplicate handlers so every command replies once",
+            "added close royal, broadcast & verify commands in /helpme",
+            "added back button across owner dm admin panel",
         ],
     },
     {
         "version": "v3.1 — Proof Engine",
         "ts": "18 Dec 2026 · 01:45 PM IST",
         "items": [
-            "removed duplicate handlers so every command replies once",
             "added short 8-char ph-xxxxx code for royal & gw royal proofs",
             "pdf footer now includes group name, bot username & code",
             "round-by-round emoji throw and score logging support",
-        ],
-    },
-    {
-        "version": "v3.0 — Core Suite",
-        "ts": "17 Dec 2026 · 09:30 PM IST",
-        "items": [
-            "merged fragmented proof scripts into ph_unified_suite.py",
-            "added /verify ph-xxxxx direct pdf download command",
-            "added owner-only dm /admin control panel",
-            "added /bot c quick cleanup for recent bot messages",
         ],
     },
 ]
@@ -265,17 +263,6 @@ def finalize_match_proof(
     return code
 
 
-def format_winner_card(code: str, mode: str, winner: str, prize: str = "-") -> str:
-    return (
-        f"<b>{escape(sc(mode))}</b>\n"
-        f"<blockquote>"
-        f"<b>{escape(sc('winner'))}:</b> {escape(clean_text(winner))}\n"
-        f"<b>{escape(sc('prize'))}:</b> {escape(clean_text(prize))}\n"
-        f"<b>{escape(sc('code'))}:</b> <code>{escape(code)}</code>"
-        f"</blockquote>"
-    )
-
-
 def _pdf_escape(text: str) -> str:
     s = clean_text(text).encode("latin-1", errors="replace").decode("latin-1")
     return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
@@ -435,8 +422,8 @@ def build_help_html() -> str:
         f"</blockquote>"
         f"<blockquote>"
         f"<b>{escape(sc('host auth, broadcast & admin'))}</b>\n"
-        f"• <code>/auth @user</code> — {escape(sc('authorize a match host'))}\n"
-        f"• <code>/unauth @user</code> — {escape(sc('remove host authorization'))}\n"
+        f"• <code>/authroyal @user</code> — {escape(sc('authorize a match host'))}\n"
+        f"• <code>/unauthroyal @user</code> — {escape(sc('remove host authorization'))}\n"
         f"• <code>/broadcast text</code> — {escape(sc('send notice to all chats'))}\n"
         f"• <code>/pban @user reason</code> — {escape(sc('permanent ban in group'))}\n"
         f"• <code>/punban @user</code> — {escape(sc('remove permanent ban'))}\n"
@@ -661,7 +648,7 @@ async def cb_owner_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         games = context.bot_data.get("royal_games") or {}
         rows = []
         for gid, g in list(games.items()):
-            if isinstance(g, dict) and g.get("turn_busy"):
+            if isinstance(g, dict) and (g.get("turn_busy") or g.get("is_tie") or g.get("waiting_reroll")):
                 title = clean_text(g.get("mode") or f"Game {gid}")[:24]
                 rows.append([InlineKeyboardButton(f"Resume: {title}", callback_data=f"ph_u_fix:{gid}")])
         if not rows:
@@ -676,6 +663,7 @@ async def cb_owner_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         g = games.get(gid) or games.get(int(gid) if gid.lstrip("-").isdigit() else gid)
         if isinstance(g, dict):
             g["turn_busy"] = False
+            g["waiting_reroll"] = False
             g["round_token"] = int(g.get("round_token", 0)) + 1
             msg = f"Resumed game <code>{escape(gid)}</code>."
         else:
