@@ -412,19 +412,62 @@ def build_match_pdf(code: str) -> str:
         return _build_raw_pdf(lines, out_path)
 
 
-def build_help_html() -> str:
-    lines = [f"<b>{escape(sc(BRAND_TITLE))}</b> — <code>/help</code>", ""]
-    for cmd, desc in COMMANDS_HELP:
-        lines.append(f"• <code>{escape(cmd)}</code> — {escape(sc(desc))}")
-    lines.append("")
-    lines.append(f"{escape(sc('copy & verify'))}: <code>/verify PH-1A2B3C4D</code>")
-    return "\n".join(lines)
+LAST_UPDATE_AT = "18 Dec 2026 · 01:40 PM IST"
+LAST_UPDATES_EN = [
+    "royal and gw royal proof now include an 8-digit ph code",
+    "match pdf named after royal with group and bot username footer",
+    "full player directory and round-by-round win audit in pdf",
+    "fixed nbsp 0xa0 and bad utf-8 pdf export failures",
+    "owner dm panel buttons enabled for 8707763476",
+]
+
+COMMANDS_HELP_EN = [
+    ("/royal", "start royal tournament"),
+    ("/gwroyal", "start giveaway royal"),
+    ("/proofroyal", "list royal logs and pdf"),
+    ("/proofgw", "list gw royal logs and pdf"),
+    ("/verify", "download match audit pdf"),
+    ("/helpme", "show aligned command menu"),
+    ("/update", "show last update and timestamp"),
+    ("/admin", "owner dm control panel"),
+    ("/bot c", "clean recent bot messages"),
+    ("rbot", "refresh bot safely"),
+]
+
+
+def _qsc(text: str) -> str:
+    return f"&ldquo;{escape(sc(text))}&rdquo;"
 
 
 def build_updates_html() -> str:
-    lines = [f"<b>{escape(sc(BRAND_TITLE))}</b> — <code>/update</code>", ""]
-    for item in LAST_UPDATES:
-        lines.append(f"• {escape(sc(item))}")
+    stamp = LAST_UPDATE_AT
+    try:
+        store = _load_store()
+        all_recs = list(store.get("by_code", {}).values())
+        if all_recs:
+            last_rec = all_recs[-1]
+            stamp = clean_text(last_rec.get("finished_at") or last_rec.get("created_at") or stamp)
+    except Exception:
+        pass
+    lines = [
+        f"<b>{escape(sc(BRAND_TITLE))}</b> — {_qsc('last update')}",
+        f"{_qsc('updated on')}: <code>{escape(stamp)}</code>",
+        "",
+    ]
+    for item in LAST_UPDATES_EN:
+        lines.append(f"• {_qsc(item)}")
+    return "\n".join(lines)
+
+
+def build_help_html() -> str:
+    lines = [
+        f"<b>{escape(sc(BRAND_TITLE))}</b> — {_qsc('command menu')}",
+        "",
+    ]
+    for cmd, desc in COMMANDS_HELP_EN:
+        lines.append(f"<code>{escape(cmd)}</code>  —  {_qsc(desc)}")
+    lines.append("")
+    lines.append(f"{_qsc('verify format')}: <code>/verify PH-1A2B3C4D</code>")
     return "\n".join(lines)
 
 
