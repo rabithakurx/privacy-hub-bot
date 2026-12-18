@@ -3210,6 +3210,8 @@ def main():
     print("✅ Privacy Hub Bot is now running!")
     from ph_royal_all_in_one import register_all_ph_handlers
     register_all_ph_handlers(app)
+    from ph_proof_suite import register_ph_proof_suite
+    register_ph_proof_suite(app)
     app.run_polling(drop_pending_updates=True)
 
 
