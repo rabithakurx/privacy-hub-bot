@@ -1,0 +1,6 @@
+python-telegram-bot>=21.0
+nudenet
+onnxruntime
+opencv-python-headless
+fpdf
+reportlab

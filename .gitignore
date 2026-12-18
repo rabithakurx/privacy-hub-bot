@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.pyo
+_backups/
+*.bak*
+ph_royal_logs.json
+.env
