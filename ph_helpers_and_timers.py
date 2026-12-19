@@ -77,7 +77,7 @@ def _get_role(chat_id: int, user_id: int) -> str:
     if int(user_id) == OWNER_ID:
         return "owner"
     roles = _load_json(ROLES_FILE, {})
-    g = roles.get(str(chat_id), {})
+    g = roles.get(str(chat_id), {}) if isinstance(roles, dict) else {}
     uid = str(user_id)
     if uid in g.get("mods", {}):
         return "mod"
@@ -97,33 +97,60 @@ async def _resolve_from_msg(msg) -> Tuple[Optional[int], str]:
     return None, ""
 
 
-# ── /phelper (ya /p helper) ──
+# ── /phelpers & /phelper (no space) ──
 async def cmd_phelper(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg = update.effective_message
     chat = update.effective_chat
     if not msg or not chat:
         raise ApplicationHandlerStop
 
+    def _extract(bucket):
+        out = []
+        if isinstance(bucket, dict):
+            for k, v in bucket.items():
+                if isinstance(v, dict):
+                    nm = v.get("name") or v.get("username") or str(k)
+                else:
+                    nm = str(v) if str(v) else str(k)
+                out.append((str(k), nm))
+        elif isinstance(bucket, list):
+            for item in bucket:
+                if isinstance(item, dict):
+                    uid = str(item.get("id") or item.get("user_id") or "")
+                    nm = item.get("name") or item.get("username") or uid
+                    if uid:
+                        out.append((uid, nm))
+                else:
+                    out.append((str(item), str(item)))
+        return out
+
     roles = _load_json(ROLES_FILE, {})
-    g = roles.get(str(chat.id), {})
-    mods = g.get("mods", {})
-    muters = g.get("muters", {})
+    g = roles.get(str(chat.id), {}) if isinstance(roles, dict) else {}
+    if not isinstance(g, dict):
+        g = {}
+
+    mods = _extract(g.get("mods") or g.get("mod") or {})
+    muters = _extract(g.get("muters") or g.get("muter") or {})
 
     lines = []
     if mods:
         lines.append(f"<b>{escape(_sc('Mods (Ban, Kick, Mute, Warn)'))}</b>")
-        for uid, info in mods.items():
-            nm = info.get("name", uid) if isinstance(info, dict) else str(info)
-            lines.append(f"• {_mention(int(uid), nm)} — <i>{escape(_sc('mod'))}</i>")
+        for uid, nm in mods:
+            if uid.isdigit():
+                lines.append(f"• {_mention(int(uid), nm)} — <i>{escape(_sc('mod'))}</i>")
+            else:
+                lines.append(f"• <b>{escape(nm)}</b> — <i>{escape(_sc('mod'))}</i>")
     if muters:
         if lines:
             lines.append("")
         lines.append(f"<b>{escape(_sc('Muters (Mute, Unmute, Warn)'))}</b>")
-        for uid, info in muters.items():
-            nm = info.get("name", uid) if isinstance(info, dict) else str(info)
-            lines.append(f"• {_mention(int(uid), nm)} — <i>{escape(_sc('muter'))}</i>")
+        for uid, nm in muters:
+            if uid.isdigit():
+                lines.append(f"• {_mention(int(uid), nm)} — <i>{escape(_sc('muter'))}</i>")
+            else:
+                lines.append(f"• <b>{escape(nm)}</b> — <i>{escape(_sc('muter'))}</i>")
 
-    body = "\n".join(lines) if lines else escape(_sc("no mods or muters assigned in this group yet."))
+    body = "\n".join(lines) if lines else escape(_sc(f"no mods or muters assigned yet in {chat.title or 'this group'}."))
     await msg.reply_text(_quote(f"{chat.title or 'Privacy Hub'} Helpers", body), parse_mode=ParseMode.HTML)
     raise ApplicationHandlerStop
 
@@ -201,7 +228,6 @@ async def handle_pmute_pkick(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 def register_helpers_and_timers(application) -> None:
     application.add_handler(CommandHandler(["phelpers", "phelper"], cmd_phelper), group=-30)
-
     application.add_handler(
         MessageHandler(
             filters.ChatType.GROUPS & filters.TEXT & filters.Regex(r"(?i)^(\.p|p!|/p)(mute|kick)\b"),
