@@ -149,10 +149,20 @@ async def _do_grant(msg, chat, context, role: str, target_arg: Optional[str], up
         raise ApplicationHandlerStop
     tid, tname, tuname = await _resolve_target(update, target_arg, context)
     if not tid:
-        await msg.reply_text(
-            _quote("Usage", f"{escape(_sc('reply or use'))} <code>/p{role} @username</code>"),
-            parse_mode=ParseMode.HTML,
-        )
+        if target_arg:
+            await msg.reply_text(
+                _quote(
+                    "User Not Found",
+                    f"{escape(_sc('telegram could not resolve'))} <code>{escape(target_arg)}</code>.\n"
+                    f"{escape(_sc('please reply to their message or use numeric user id.'))}",
+                ),
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await msg.reply_text(
+                _quote("Usage", f"{escape(_sc('reply or use'))} <code>/p{role} @username</code>"),
+                parse_mode=ParseMode.HTML,
+            )
         raise ApplicationHandlerStop
     mention = _mention_html(tid, tname, tuname)
     r = _get_roles(chat.id)
