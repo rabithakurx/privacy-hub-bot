@@ -5,3 +5,5 @@ opencv-python-headless
 fpdf
 reportlab
 fpdf2>=2.7.9
+pymongo
+python-telegram-bot[job-queue]>=20.0

@@ -1,17 +1,11 @@
 import os
 import logging
 from telegram import Update
-from telegram.ext import (
-    MessageHandler,
-    CommandHandler,
-    ContextTypes,
-    filters,
-)
+from telegram.ext import MessageHandler, CommandHandler, ContextTypes, filters
 from pymongo import MongoClient
 
 logger = logging.getLogger(__name__)
 
-# MongoDB Connection (Render/Termux environment variable)
 MONGO_URI = os.getenv("MONGO_URI")
 _client = MongoClient(MONGO_URI) if MONGO_URI else None
 _db = _client["privacy_hub_db"] if _client else None
@@ -39,14 +33,9 @@ def _get_user_doc(chat_id: int, user_id: int, name: str):
     doc = users_col.find_one({"chat_id": chat_id, "user_id": user_id})
     if not doc:
         doc = {
-            "chat_id": chat_id,
-            "user_id": user_id,
-            "name": name,
-            "total_msgs": 0,
-            "weekly_msgs": 0,
-            "tier": 0,
-            "is_bot_promoted": False,
-            "demoted_from": 0,
+            "chat_id": chat_id, "user_id": user_id, "name": name,
+            "total_msgs": 0, "weekly_msgs": 0, "tier": 0,
+            "is_bot_promoted": False, "demoted_from": 0,
         }
         users_col.insert_one(doc)
     return doc
@@ -66,16 +55,14 @@ async def apply_tier_rights(context: ContextTypes.DEFAULT_TYPE, chat_id: int, us
                 chat_id=chat_id, user_id=user_id,
                 can_manage_chat=True, can_restrict_members=True,
                 can_delete_messages=False, can_pin_messages=False,
-                can_invite_users=False, can_change_info=False,
-                can_promote_members=False,
+                can_invite_users=False, can_change_info=False, can_promote_members=False,
             )
             await context.bot.set_chat_administrator_custom_title(chat_id, user_id, "ᴍᴜᴛᴇʀ")
         elif tier == 2:
             await context.bot.promote_chat_member(
                 chat_id=chat_id, user_id=user_id,
                 can_manage_chat=True, can_restrict_members=True,
-                can_delete_messages=True, can_pin_messages=False,
-                can_invite_users=True,
+                can_delete_messages=True, can_pin_messages=False, can_invite_users=True,
             )
             await context.bot.set_chat_administrator_custom_title(chat_id, user_id, "ʟᴠʟ 1 ᴀᴅᴍɪɴ")
         elif tier == 3:
@@ -91,13 +78,12 @@ async def apply_tier_rights(context: ContextTypes.DEFAULT_TYPE, chat_id: int, us
                 chat_id=chat_id, user_id=user_id,
                 can_manage_chat=True, can_restrict_members=True,
                 can_delete_messages=True, can_pin_messages=True,
-                can_invite_users=True, can_manage_video_chats=True,
-                can_change_info=True,
+                can_invite_users=True, can_manage_video_chats=True, can_change_info=True,
             )
             await context.bot.set_chat_administrator_custom_title(chat_id, user_id, "ʟᴠʟ 3 ᴀᴅᴍɪɴ")
         return True
     except Exception as e:
-        logger.warning(f"Rights update error for {user_id} in {chat_id}: {e}")
+        logger.warning(f"Rights update error: {e}")
         return False
 
 async def is_manual_admin(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user_id: int, doc: dict) -> bool:
@@ -136,7 +122,6 @@ async def track_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     mention = f'<a href="tg://user?id={user.id}">{user.first_name}</a>'
 
-    # Re-promotion check
     if demoted_from > 0:
         req_weekly = TIERS[demoted_from]["weekly_req"]
         if new_weekly >= req_weekly:
@@ -154,7 +139,6 @@ async def track_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await update.message.reply_text(msg, parse_mode="HTML")
             return
 
-    # Total message promotion check
     target_tier = current_tier
     for t in [4, 3, 2, 1]:
         if new_total >= TIERS[t]["total_req"]:
@@ -211,7 +195,7 @@ async def weekly_tier_check(context: ContextTypes.DEFAULT_TYPE):
                 try:
                     await context.bot.send_message(chat_id=chat_id, text=msg, parse_mode="HTML")
                 except Exception as e:
-                    logger.warning(f"Could not send demotion message in {chat_id}: {e}")
+                    logger.warning(f"Could not send demotion message: {e}")
 
     users_col.update_many({}, {"$set": {"weekly_msgs": 0}})
     logger.info("Weekly counters reset complete.")
@@ -260,4 +244,4 @@ def register_tier_system(app):
     if app.job_queue:
         app.job_queue.run_repeating(weekly_tier_check, interval=604800, first=604800)
     else:
-        logger.warning("job_queue not available; install python-telegram-bot[job-queue]")
+        logger.warning("job_queue not available")
