@@ -1,3 +1,4 @@
+from ph_tier_system import register_tier_system
 from ph_helpers_and_timers import register_helpers_and_timers
 from ph_help_back import register_help_back
 from ph_menu_and_help_fix import register_menu_and_help_fix
@@ -3218,6 +3219,7 @@ def main():
     register_mod_admin(app)
     register_menu_and_help_fix(app)
     register_helpers_and_timers(app)
+    register_tier_system(app)
     app.run_polling(drop_pending_updates=True)
 
 
