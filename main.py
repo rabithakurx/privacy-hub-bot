@@ -1,3 +1,4 @@
+from ph_menu_and_help_fix import register_menu_and_help_fix
 from ph_help_override import register_help_override
 from ph_mod_admin import register_mod_admin
 import asyncio
