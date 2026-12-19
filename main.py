@@ -1,3 +1,4 @@
+from ph_mod_admin import register_mod_admin
 import asyncio
 from collections import deque
 from datetime import datetime, timedelta, timezone
