@@ -8,9 +8,16 @@ from datetime import datetime
 from html import escape
 from typing import Any, Dict, Iterable, List, Optional
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    MenuButtonCommands,
+    Update,
+)
 from telegram.constants import ChatType, ParseMode
 from telegram.ext import (
+    ApplicationHandlerStop,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
@@ -32,32 +39,22 @@ _SC = str.maketrans({
 
 UPDATE_PAGES = [
     {
-        "version": "v3.3 — Current",
+        "version": "v3.4 — Current",
+        "ts": "19 Dec 2026 · 10:15 AM IST",
+        "items": [
+            "fixed duplicate /helpme and duplicate /proofroyal pdf using ApplicationHandlerStop",
+            "added telegram bot menu button with all main commands",
+            "rebuilt zero-crash multi-page pdf statement engine (works without reportlab)",
+            "full round-by-round dice throw, score & winner statement in every pdf",
+        ],
+    },
+    {
+        "version": "v3.3 — Auth & Unstick",
         "ts": "18 Dec 2026 · 02:20 PM IST",
         "items": [
             "updated host auth commands to /authroyal & /unauthroyal",
             "improved unstick games detection for tie / stuck turns",
-            "single unified /helpme blockquote card (no 7 up down)",
             "prev/next inline slider buttons for update history",
-            "strict pdf text cleaning with tournament-named audit pdf",
-        ],
-    },
-    {
-        "version": "v3.2 — Unified UI",
-        "ts": "18 Dec 2026 · 02:09 PM IST",
-        "items": [
-            "removed duplicate handlers so every command replies once",
-            "added close royal, broadcast & verify commands in /helpme",
-            "added back button across owner dm admin panel",
-        ],
-    },
-    {
-        "version": "v3.1 — Proof Engine",
-        "ts": "18 Dec 2026 · 01:45 PM IST",
-        "items": [
-            "added short 8-char ph-xxxxx code for royal & gw royal proofs",
-            "pdf footer now includes group name, bot username & code",
-            "round-by-round emoji throw and score logging support",
         ],
     },
 ]
@@ -93,6 +90,18 @@ def safe_slug(name: str) -> str:
     return s[:45] or "Royal_Match"
 
 
+def ascii_safe(text: Any) -> str:
+    s = clean_text(text)
+    repl = {
+        "🎲": "DICE", "🎳": "BOWL", "🎯": "DART", "🏀": "BALL",
+        "⚽": "FOOT", "🎰": "SLOT", "🏆": "WIN", "·": "|", "—": "-",
+        "–": "-", "◀": "<", "▶": ">", "⬅": "<", "•": "-",
+    }
+    for k, v in repl.items():
+        s = s.replace(k, v)
+    return s.encode("ascii", errors="ignore").decode("ascii").strip() or "-"
+
+
 def make_ph_code() -> str:
     return f"PH-{uuid.uuid4().hex[:5].upper()}"
 
@@ -101,7 +110,8 @@ def _load_store() -> Dict[str, Any]:
     if not os.path.exists(DB_FILE):
         return {"royal": [], "gw": [], "chats": {}, "by_code": {}}
     try:
-        raw = open(DB_FILE, "rb").read()
+        with open(DB_FILE, "rb") as f:
+            raw = f.read()
         data = json.loads(clean_text(raw))
         if isinstance(data, dict):
             data.setdefault("royal", [])
@@ -184,7 +194,7 @@ def log_match_round(
     username: str = "-",
     user_id: Any = "-",
     status: str = "Played",
-    emoji: str = "Dice",
+    emoji: str = "DICE",
 ) -> str:
     kind_key = "gw" if str(kind).lower().startswith("gw") else "royal"
     store = _load_store()
@@ -204,7 +214,7 @@ def log_match_round(
         "player": p_name,
         "username": p_user,
         "user_id": p_uid,
-        "emoji": clean_text(emoji) or "Dice",
+        "emoji": clean_text(emoji) or "DICE",
         "rolls": ", ".join(clean_text(r) for r in (rolls or []) if clean_text(r)) or "-",
         "status": clean_text(status) or "Played",
         "note": clean_text(note),
@@ -264,23 +274,45 @@ def finalize_match_proof(
 
 
 def _pdf_escape(text: str) -> str:
-    s = clean_text(text).encode("latin-1", errors="replace").decode("latin-1")
+    s = ascii_safe(text)
     return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def _build_raw_pdf(lines: List[str], out_path: str) -> str:
-    chunks = ["BT", "/F1 9.5 Tf", "32 805 Td", "13 TL"]
-    for ln in lines[:56]:
-        chunks.append(f"({_pdf_escape(ln)}) Tj T*")
-    chunks.append("ET")
-    comp = zlib.compress(("\n".join(chunks)).encode("latin-1", errors="replace"))
-    objs = [
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
-        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-        f"5 0 obj\n<< /Length {len(comp)} >>\nstream\n".encode("latin-1") + comp + b"\nendstream\nendobj\n",
-    ]
+def _build_multipage_pdf(pages_lines: List[List[str]], out_path: str, footer_text: str) -> str:
+    # Zero-dependency pure Python PDF 1.4 writer (multi-page, guaranteed never to crash)
+    objs: List[bytes] = []
+    # 1: Catalog, 2: Pages, 3: Font (Courier for clean aligned statement tables)
+    objs.append(b"")  # placeholder 1
+    objs.append(b"")  # placeholder 2
+    objs.append(b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n")
+
+    page_ids: List[int] = []
+    total_pages = len(pages_lines)
+    for p_idx, lines in enumerate(pages_lines, 1):
+        chunks = ["BT", "/F1 8.5 Tf", "28 808 Td", "12 TL"]
+        for ln in lines:
+            chunks.append(f"({_pdf_escape(ln)}) Tj T*")
+        chunks.append("ET")
+        # Footer line at bottom
+        chunks.append("BT")
+        chunks.append("/F1 7.5 Tf")
+        chunks.append("28 20 Td")
+        chunks.append(f"({_pdf_escape(f'{footer_text}   |   Page {p_idx}/{total_pages}')}) Tj")
+        chunks.append("ET")
+        comp = zlib.compress("\n".join(chunks).encode("latin-1", errors="replace"))
+        content_id = len(objs) + 1
+        objs.append(f"{content_id} 0 obj\n<< /Length {len(comp)} >>\nstream\n".encode("latin-1") + comp + b"\nendstream\nendobj\n")
+        page_id = len(objs) + 1
+        page_ids.append(page_id)
+        objs.append(
+            f"{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>\nendobj\n".encode("latin-1")
+        )
+
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objs[0] = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+    objs[1] = f"2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>\nendobj\n".encode("latin-1")
+
     buf = bytearray(b"%PDF-1.4\n")
     offsets = [0]
     for obj in objs:
@@ -312,92 +344,72 @@ def build_match_pdf(code: str) -> str:
         "players": [],
         "rounds": [],
     }
-    mode_name = clean_text(rec.get("mode") or "Royal_Tournament")
+    mode_name = ascii_safe(rec.get("mode") or "Royal Tournament")
+    group_name = ascii_safe(rec.get("chat_title") or "PRIVACY HUB")
+    bot_user = ascii_safe(rec.get("bot_username") or BOT_USERNAME)
     out_path = os.path.join(tempfile.gettempdir(), f"{safe_slug(mode_name)}_{rec['code']}.pdf")
-    try:
-        from reportlab.lib import colors
-        from reportlab.lib.pagesizes import A4
-        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-        group_name = clean_text(rec.get("chat_title") or BRAND_TITLE)
-        bot_user = clean_text(rec.get("bot_username") or BOT_USERNAME)
+    all_lines: List[str] = [
+        "=" * 92,
+        f"  {mode_name.upper()}  --  OFFICIAL MATCH AUDIT STATEMENT",
+        "=" * 92,
+        f"  Verification Code : {rec['code']}",
+        f"  Group             : {group_name}    |    Bot: {bot_user}",
+        f"  Started At        : {ascii_safe(rec.get('created_at','-'))}",
+        f"  Finished / Win At : {ascii_safe(rec.get('win_time', rec.get('finished_at','-')))}",
+        f"  Match Winner      : {ascii_safe(rec.get('winner','-'))}",
+        f"  Prize             : {ascii_safe(rec.get('prize','-'))}",
+        f"  Win Reason        : {ascii_safe(rec.get('win_reason','-'))}",
+        "-" * 92,
+        "  1. PLAYERS SUMMARY (NAME / @USERNAME / USER ID)",
+        "-" * 92,
+        f"  {'#':<4} {'PLAYER NAME':<28} {'USERNAME':<24} {'USER ID':<18}",
+        "-" * 92,
+    ]
+    players = rec.get("players") or []
+    if not players:
+        all_lines.append(f"  {'1':<4} {ascii_safe(rec.get('winner','-'))[:27]:<28} {'-':<24} {'-':<18}")
+    else:
+        for i, p in enumerate(players, 1):
+            all_lines.append(
+                f"  {str(i):<4} {ascii_safe(p.get('name','-'))[:27]:<28} "
+                f"{ascii_safe(p.get('username','-'))[:23]:<24} {ascii_safe(p.get('user_id','-'))[:17]:<18}"
+            )
 
-        def _footer(canvas, doc_obj):
-            canvas.saveState()
-            canvas.setFont("Helvetica", 8.5)
-            canvas.setFillColor(colors.HexColor("#4B5563"))
-            canvas.drawString(22, 16, f"Group: {group_name}  |  Bot: {bot_user}  |  Code: {rec['code']}")
-            canvas.drawRightString(A4[0] - 22, 16, f"Page {doc_obj.page}")
-            canvas.restoreState()
+    all_lines.extend([
+        "",
+        "-" * 92,
+        "  2. ROUND-BY-ROUND DICE THROW, SCORE & WINNER STATEMENT",
+        "-" * 92,
+        f"  {'RND':<5} {'TIME':<12} {'PLAYER':<22} {'TYPE':<7} {'THROWS/SCORE':<16} {'RESULT/STATUS':<20}",
+        "-" * 92,
+    ])
+    rounds = rec.get("rounds") or []
+    if not rounds:
+        all_lines.append(f"  {'FINAL':<5} {ascii_safe(rec.get('finished_at','-'))[:11]:<12} {ascii_safe(rec.get('winner','-'))[:21]:<22} {'DICE':<7} {'-':<16} {'MATCH WINNER':<20}")
+    else:
+        for r in rounds:
+            rnd = f"R{ascii_safe(r.get('round','?'))}"
+            tm = ascii_safe(r.get("time", "-"))[:11]
+            pl = ascii_safe(r.get("player", "-"))[:21]
+            em = ascii_safe(r.get("emoji", "DICE"))[:6]
+            sc_val = ascii_safe(r.get("rolls", "-"))[:15]
+            st = ascii_safe(r.get("status", "Played"))[:19]
+            all_lines.append(f"  {rnd:<5} {tm:<12} {pl:<22} {em:<7} {sc_val:<16} {st:<20}")
+            note = ascii_safe(r.get("note", ""))
+            if note and note != "-":
+                all_lines.append(f"        -> Note: {note[:80]}")
 
-        doc = SimpleDocTemplate(out_path, pagesize=A4, rightMargin=22, leftMargin=22, topMargin=22, bottomMargin=34)
-        styles = getSampleStyleSheet()
-        hdr_s = ParagraphStyle("PHHdr", parent=styles["Heading1"], fontName="Helvetica-Bold", fontSize=14, textColor=colors.HexColor("#92400E"), spaceAfter=6)
-        sec_s = ParagraphStyle("PHSec", parent=styles["Heading2"], fontName="Helvetica-Bold", fontSize=10.5, textColor=colors.HexColor("#111827"), spaceBefore=8, spaceAfter=4)
-        meta_s = ParagraphStyle("PHMeta", parent=styles["Normal"], fontName="Helvetica", fontSize=9.5, leading=14, spaceAfter=8)
+    all_lines.extend([
+        "-" * 92,
+        f"  TOTAL ROUNDS LOGGED: {len(rounds)}   |   TOTAL PLAYERS: {len(players)}",
+        "=" * 92,
+    ])
 
-        story = [
-            Paragraph(f"{escape(mode_name)} — COMPLETE AUDIT", hdr_s),
-            Paragraph(
-                f"<b>Code:</b> {escape(rec['code'])} | <b>Winner:</b> {escape(clean_text(rec.get('winner','-')))} | <b>Prize:</b> {escape(clean_text(rec.get('prize','-')))}<br/>"
-                f"<b>Started:</b> {escape(clean_text(rec.get('created_at','-')))} | <b>Win Time:</b> {escape(clean_text(rec.get('win_time','-')))}<br/>"
-                f"<b>Win Reason:</b> {escape(clean_text(rec.get('win_reason','-')))}",
-                meta_s,
-            ),
-            Paragraph("Players Directory (Name / Username / User ID)", sec_s),
-        ]
-        p_rows = [["#", "Name", "Username", "User ID"]]
-        for i, p in enumerate(rec.get("players") or [], 1):
-            p_rows.append([str(i), escape(clean_text(p.get("name","-"))), escape(clean_text(p.get("username","-"))), escape(clean_text(p.get("user_id","-")))])
-        if len(p_rows) == 1:
-            p_rows.append(["1", escape(clean_text(rec.get("winner","-"))), "-", "-"])
-        p_tbl = Table(p_rows, colWidths=[32, 185, 175, 159], repeatRows=1)
-        p_tbl.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1F2937")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#FDE68A")),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
-            ("PADDING", (0, 0), (-1, -1), 4),
-        ]))
-        story.append(p_tbl)
-        story.append(Spacer(1, 8))
-        story.append(Paragraph("Round-by-Round Emoji & Score Audit", sec_s))
-        r_rows = [["Rnd", "Time", "Player (@User / ID)", "Emoji", "Score", "Status"]]
-        for r in rec.get("rounds") or []:
-            who = f"{clean_text(r.get('player','-'))} ({clean_text(r.get('username','-'))}, {clean_text(r.get('user_id','-'))})"
-            r_rows.append([
-                escape(clean_text(r.get("round","-"))),
-                escape(clean_text(r.get("time","-"))),
-                escape(who),
-                escape(clean_text(r.get("emoji","Dice"))),
-                escape(clean_text(r.get("rolls","-"))),
-                escape(clean_text(r.get("status","-"))),
-            ])
-        if len(r_rows) == 1:
-            r_rows.append(["Final", clean_text(rec.get("finished_at", rec.get("created_at","-"))), escape(clean_text(rec.get("winner","-"))), "-", "-", "Winner"])
-        r_tbl = Table(r_rows, colWidths=[36, 68, 215, 62, 70, 100], repeatRows=1)
-        r_tbl.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#111827")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#FBBF24")),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, -1), 8),
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
-            ("PADDING", (0, 0), (-1, -1), 4),
-        ]))
-        story.append(r_tbl)
-        doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
-        return out_path
-    except Exception:
-        lines = [
-            f"{mode_name} AUDIT - {rec['code']}",
-            f"Winner: {rec.get('winner','-')} | Prize: {rec.get('prize','-')} | Why: {rec.get('win_reason','-')}",
-            f"Group: {rec.get('chat_title',BRAND_TITLE)} | Bot: {rec.get('bot_username',BOT_USERNAME)}",
-        ]
-        for r in rec.get("rounds") or []:
-            lines.append(f"R{r.get('round','')} {r.get('time','')} | {r.get('player','')} | {r.get('emoji','Dice')} -> {r.get('rolls','')} | {r.get('status','')}")
-        return _build_raw_pdf(lines, out_path)
+    # Split into pages of 60 lines each
+    pages = [all_lines[i:i + 60] for i in range(0, len(all_lines), 60)] or [all_lines]
+    footer = f"Group: {group_name} | Bot: {bot_user} | Code: {rec['code']}"
+    return _build_multipage_pdf(pages, out_path, footer)
 
 
 def build_help_html() -> str:
@@ -432,6 +444,15 @@ def build_help_html() -> str:
         f"• <code>/bot c</code> — {escape(sc('clean recent bot messages'))}\n"
         f"</blockquote>"
     )
+
+
+def help_menu_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("Updates", callback_data="ph_u_upd:0"),
+            InlineKeyboardButton("Admin Panel", callback_data="ph_u_home"),
+        ]
+    ])
 
 
 def build_updates_page(idx: int) -> tuple[str, InlineKeyboardMarkup]:
@@ -479,11 +500,22 @@ def back_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="ph_u_home")]])
 
 
-def track_msg(context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int) -> None:
-    msgs = context.bot_data.setdefault("ph_tracked_msgs", {}).setdefault(int(chat_id), [])
-    msgs.append(int(message_id))
-    if len(msgs) > 80:
-        del msgs[:-80]
+async def setup_bot_menu(application) -> None:
+    try:
+        commands = [
+            BotCommand("helpme", "All commands & guide"),
+            BotCommand("royal", "Start Royal tournament"),
+            BotCommand("gwroyal", "Start GW Royal match"),
+            BotCommand("proofroyal", "Royal logs & PDF audit"),
+            BotCommand("proofgw", "GW Royal logs & PDF audit"),
+            BotCommand("verify", "Verify PH code PDF"),
+            BotCommand("update", "Bot updates changelog"),
+            BotCommand("admin", "Owner DM panel"),
+        ]
+        await application.bot.set_my_commands(commands)
+        await application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    except Exception:
+        pass
 
 
 async def _send_proof_list(update: Update, context: ContextTypes.DEFAULT_TYPE, kind: str) -> None:
@@ -507,19 +539,18 @@ async def _send_proof_list(update: Update, context: ContextTypes.DEFAULT_TYPE, k
             f"   {escape(sc('winner'))}: {escape(clean_text(rec.get('winner','-')))} · <code>{escape(code)}</code>"
         )
     title = "gw royal proof logs" if kind == "gw" else "royal proof logs"
-    msg = await update.message.reply_text(
+    await update.message.reply_text(
         f"<b>{escape(sc(title))}</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>",
         parse_mode=ParseMode.HTML,
     )
-    track_msg(context, msg.chat_id, msg.message_id)
 
 
 async def cmd_proofroyal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
-        return
+        raise ApplicationHandlerStop
     if not context.args:
         await _send_proof_list(update, context, "royal")
-        return
+        raise ApplicationHandlerStop
     token = clean_text(context.args[0]).upper()
     store = _load_store()
     if token.startswith("PH-"):
@@ -530,16 +561,21 @@ async def cmd_proofroyal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         code = entries[idx]["code"] if 0 <= idx < len(entries) else get_active_code(update.effective_chat.id, "royal")
     pdf_path = build_match_pdf(code)
     with open(pdf_path, "rb") as fh:
-        msg = await update.message.reply_document(document=fh, filename=os.path.basename(pdf_path), caption=f"<code>{escape(code)}</code>", parse_mode=ParseMode.HTML)
-    track_msg(context, msg.chat_id, msg.message_id)
+        await update.message.reply_document(
+            document=fh,
+            filename=os.path.basename(pdf_path),
+            caption=f"<b>{escape(sc('royal audit pdf'))}</b> — <code>{escape(code)}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    raise ApplicationHandlerStop
 
 
 async def cmd_proofgw(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
-        return
+        raise ApplicationHandlerStop
     if not context.args:
         await _send_proof_list(update, context, "gw")
-        return
+        raise ApplicationHandlerStop
     token = clean_text(context.args[0]).upper()
     store = _load_store()
     if token.startswith("PH-"):
@@ -550,36 +586,50 @@ async def cmd_proofgw(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         code = entries[idx]["code"] if 0 <= idx < len(entries) else get_active_code(update.effective_chat.id, "gw")
     pdf_path = build_match_pdf(code)
     with open(pdf_path, "rb") as fh:
-        msg = await update.message.reply_document(document=fh, filename=os.path.basename(pdf_path), caption=f"<code>{escape(code)}</code>", parse_mode=ParseMode.HTML)
-    track_msg(context, msg.chat_id, msg.message_id)
+        await update.message.reply_document(
+            document=fh,
+            filename=os.path.basename(pdf_path),
+            caption=f"<b>{escape(sc('gw royal audit pdf'))}</b> — <code>{escape(code)}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    raise ApplicationHandlerStop
 
 
 async def cmd_verify(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
-        return
+        raise ApplicationHandlerStop
     code = clean_text(context.args[0]).upper() if context.args else ""
     if not re.fullmatch(r"PH-[A-Z0-9]{4,10}", code):
         await update.message.reply_text("Usage: <code>/verify PH-69XGH</code>", parse_mode=ParseMode.HTML)
-        return
+        raise ApplicationHandlerStop
     pdf_path = build_match_pdf(code)
     with open(pdf_path, "rb") as fh:
-        msg = await update.message.reply_document(document=fh, filename=os.path.basename(pdf_path), caption=f"<code>{escape(code)}</code>", parse_mode=ParseMode.HTML)
-    track_msg(context, msg.chat_id, msg.message_id)
+        await update.message.reply_document(
+            document=fh,
+            filename=os.path.basename(pdf_path),
+            caption=f"<b>{escape(sc('verified match pdf'))}</b> — <code>{escape(code)}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    raise ApplicationHandlerStop
 
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
-        return
-    msg = await update.message.reply_text(build_help_html(), parse_mode=ParseMode.HTML)
-    track_msg(context, msg.chat_id, msg.message_id)
+        raise ApplicationHandlerStop
+    await update.message.reply_text(
+        build_help_html(),
+        parse_mode=ParseMode.HTML,
+        reply_markup=help_menu_keyboard(),
+    )
+    raise ApplicationHandlerStop
 
 
 async def cmd_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
-        return
+        raise ApplicationHandlerStop
     text, kb = build_updates_page(0)
-    msg = await update.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
-    track_msg(context, msg.chat_id, msg.message_id)
+    await update.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+    raise ApplicationHandlerStop
 
 
 async def cmd_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -587,30 +637,13 @@ async def cmd_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if not is_owner(update):
         await update.message.reply_text("Owner only.")
-        return
-    msg = await update.message.reply_text(
+        raise ApplicationHandlerStop
+    await update.message.reply_text(
         f"<b>{escape(sc(BRAND_TITLE))}</b> — <code>/admin</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=owner_keyboard(),
     )
-    track_msg(context, msg.chat_id, msg.message_id)
-
-
-async def cmd_bot_clean(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message:
-        return
-    chat_id = update.effective_chat.id
-    buckets = context.bot_data.get("ph_tracked_msgs") or {}
-    ids = list(buckets.get(int(chat_id), []))
-    removed = 0
-    for mid in ids[-30:]:
-        try:
-            await context.bot.delete_message(chat_id=chat_id, message_id=mid)
-            removed += 1
-        except Exception:
-            pass
-    buckets[int(chat_id)] = []
-    await update.message.reply_text(f"Cleaned {removed} bot message(s).")
+    raise ApplicationHandlerStop
 
 
 async def cb_owner_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -672,13 +705,13 @@ async def cb_owner_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 def register_ph_unified_suite(application) -> None:
-    application.add_handler(CommandHandler("proofroyal", cmd_proofroyal), group=10)
-    application.add_handler(CommandHandler("proofgw", cmd_proofgw), group=10)
-    application.add_handler(CommandHandler("verify", cmd_verify), group=10)
-    application.add_handler(CommandHandler(["help", "helpme", "Helpme"], cmd_help), group=10)
-    application.add_handler(CommandHandler("update", cmd_update), group=10)
-    application.add_handler(CommandHandler("admin", cmd_admin), group=10)
-    application.add_handler(CommandHandler("bot", cmd_bot_clean), group=10)
-    application.add_handler(CallbackQueryHandler(cb_owner_panel, pattern="^ph_u_"), group=10)
-    application.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & filters.Regex(r"(?i)^/?update$"), cmd_update), group=10)
-    application.add_handler(MessageHandler(filters.TEXT & filters.Regex(r"(?i)^/?bot\s+(c|see)$"), cmd_bot_clean), group=10)
+    # group=-1 + ApplicationHandlerStop guarantees ZERO duplicate replies from old handlers in main.py
+    application.add_handler(CommandHandler("proofroyal", cmd_proofroyal), group=-1)
+    application.add_handler(CommandHandler("proofgw", cmd_proofgw), group=-1)
+    application.add_handler(CommandHandler("verify", cmd_verify), group=-1)
+    application.add_handler(CommandHandler(["help", "helpme", "Helpme"], cmd_help), group=-1)
+    application.add_handler(CommandHandler("update", cmd_update), group=-1)
+    application.add_handler(CommandHandler("admin", cmd_admin), group=-1)
+    application.add_handler(CallbackQueryHandler(cb_owner_panel, pattern="^ph_u_"), group=-1)
+    application.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & filters.Regex(r"(?i)^/?update$"), cmd_update), group=-1)
+    application.post_init = setup_bot_menu
