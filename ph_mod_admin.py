@@ -19,6 +19,37 @@ WARNS_FILE = "ph_warns.json"
 CHATS_FILE = "group_chats.json"
 
 
+def _sc(text: str) -> str:
+    """Convert text to Small Caps while keeping the first letter of each word Capital."""
+    src = "abcdefghijklmnopqrstuvwxyz"
+    dst = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢ"
+    tbl = str.maketrans(src, dst)
+    out = []
+    cap_next = True
+    for ch in text:
+        if ch.isalpha():
+            if cap_next:
+                out.append(ch.upper())
+                cap_next = False
+            else:
+                out.append(ch.lower().translate(tbl))
+        else:
+            out.append(ch)
+            if ch in (" ", "\n", "-", "(", "/", "."):
+                cap_next = True
+    return "".join(out)
+
+
+def _mention_html(user_id: int, name: str, username: str = "") -> str:
+    if username and username.startswith("@"):
+        return escape(username)
+    return f'<a href="tg://user?id={int(user_id)}">{escape(name or str(user_id))}</a>'
+
+
+def _quote(title: str, body: str) -> str:
+    return f"<blockquote><b>{escape(_sc(title))}</b>\n{body}</blockquote>"
+
+
 def _load_json(path: str, default: Any) -> Any:
     if not os.path.exists(path):
         return default
@@ -66,20 +97,30 @@ def _has_muter(chat_id: int, user_id: int) -> bool:
 
 async def _resolve_target(
     update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
     raw_arg: Optional[str] = None,
-) -> Tuple[Optional[int], str]:
+    context: Optional[ContextTypes.DEFAULT_TYPE] = None,
+) -> Tuple[Optional[int], str, str]:
     msg = update.effective_message
     if msg and msg.reply_to_message and msg.reply_to_message.from_user:
         tu = msg.reply_to_message.from_user
-        return int(tu.id), tu.full_name
+        uname = f"@{tu.username}" if tu.username else ""
+        return int(tu.id), tu.full_name, uname
 
-    token = (raw_arg or (context.args[0] if context.args else "")).strip()
+    token = (raw_arg or "").strip()
     if not token:
-        return None, ""
+        return None, "", ""
 
     if token.lstrip("-").isdigit():
-        return int(token), token
+        tid = int(token)
+        data = _load_json(CHATS_FILE, {})
+        for gdata in data.values():
+            if isinstance(gdata, dict) and str(tid) in gdata:
+                rec = gdata[str(tid)]
+                uname = str(rec.get("username", ""))
+                if uname == "-":
+                    uname = ""
+                return tid, str(rec.get("name", token)), uname
+        return tid, token, ""
 
     if token.startswith("@"):
         uname_low = token.lower()
@@ -89,275 +130,185 @@ async def _resolve_target(
                 continue
             for uid, rec in gdata.items():
                 if str(rec.get("username", "")).lower() == uname_low and uid.lstrip("-").isdigit():
-                    return int(uid), str(rec.get("name", token))
-        try:
-            chat_obj = await context.bot.get_chat(token)
-            if chat_obj and chat_obj.id:
-                name = getattr(chat_obj, "full_name", None) or getattr(chat_obj, "title", None) or token
-                return int(chat_obj.id), name
-        except Exception:
-            pass
-    return None, ""
+                    return int(uid), str(rec.get("name", token)), token
+        if context is not None:
+            try:
+                chat_obj = await context.bot.get_chat(token)
+                if chat_obj and chat_obj.id:
+                    name = getattr(chat_obj, "full_name", None) or getattr(chat_obj, "title", None) or token
+                    uname = f"@{chat_obj.username}" if getattr(chat_obj, "username", None) else token
+                    return int(chat_obj.id), name, uname
+            except Exception:
+                pass
+    return None, "", ""
 
 
-# ================= OWNER ROLE COMMANDS (/mod, /unmod, /muter, /unmuter) =================
-
-async def cmd_mod(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message:
-        raise ApplicationHandlerStop
+async def _do_grant(msg, chat, context, role: str, target_arg: Optional[str], update: Update):
     if not _is_owner(update):
-        await update.message.reply_text("Owner only.")
+        await msg.reply_text(_quote("Access Denied", escape(_sc("owner only."))), parse_mode=ParseMode.HTML)
         raise ApplicationHandlerStop
-    tid, tname = await _resolve_target(update, context)
+    tid, tname, tuname = await _resolve_target(update, target_arg, context)
     if not tid:
-        await update.message.reply_text("Usage: Reply karke <code>/mod</code> ya <code>/mod @username/id</code>", parse_mode=ParseMode.HTML)
-        raise ApplicationHandlerStop
-    r = _get_roles(update.effective_chat.id)
-    r.setdefault("mods", {})[str(tid)] = tname
-    _save_roles(update.effective_chat.id, r)
-    await update.message.reply_text(
-        f"<b>MOD GRANTED</b>\nUser: <b>{escape(tname)}</b> (<code>{tid}</code>)\n"
-        f"Powers: <code>.ban</code> / <code>.pban</code>, <code>.unban</code> / <code>.punban</code>, <code>.mute</code> / <code>.pmute</code>, <code>.unmute</code> / <code>.punmute</code>, <code>.warn</code> / <code>.pwarn</code>",
-        parse_mode=ParseMode.HTML,
-    )
-    raise ApplicationHandlerStop
-
-
-async def cmd_unmod(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message:
-        raise ApplicationHandlerStop
-    if not _is_owner(update):
-        await update.message.reply_text("Owner only.")
-        raise ApplicationHandlerStop
-    tid, tname = await _resolve_target(update, context)
-    if not tid:
-        await update.message.reply_text("Usage: Reply karke <code>/unmod</code> ya <code>/unmod @username/id</code>", parse_mode=ParseMode.HTML)
-        raise ApplicationHandlerStop
-    r = _get_roles(update.effective_chat.id)
-    r.setdefault("mods", {}).pop(str(tid), None)
-    _save_roles(update.effective_chat.id, r)
-    await update.message.reply_text(f"<b>MOD REMOVED:</b> <b>{escape(tname)}</b> (<code>{tid}</code>)", parse_mode=ParseMode.HTML)
-    raise ApplicationHandlerStop
-
-
-async def cmd_muter(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message:
-        raise ApplicationHandlerStop
-    if not _is_owner(update):
-        await update.message.reply_text("Owner only.")
-        raise ApplicationHandlerStop
-    tid, tname = await _resolve_target(update, context)
-    if not tid:
-        await update.message.reply_text("Usage: Reply karke <code>/muter</code> ya <code>/muter @username/id</code>", parse_mode=ParseMode.HTML)
-        raise ApplicationHandlerStop
-    r = _get_roles(update.effective_chat.id)
-    r.setdefault("muters", {})[str(tid)] = tname
-    _save_roles(update.effective_chat.id, r)
-    await update.message.reply_text(
-        f"<b>MUTER GRANTED</b>\nUser: <b>{escape(tname)}</b> (<code>{tid}</code>)\n"
-        f"Powers: <code>.mute</code> / <code>.pmute</code>, <code>.unmute</code> / <code>.punmute</code>, <code>.warn</code> / <code>.pwarn</code>",
-        parse_mode=ParseMode.HTML,
-    )
-    raise ApplicationHandlerStop
-
-
-async def cmd_unmuter(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message:
-        raise ApplicationHandlerStop
-    if not _is_owner(update):
-        await update.message.reply_text("Owner only.")
-        raise ApplicationHandlerStop
-    tid, tname = await _resolve_target(update, context)
-    if not tid:
-        await update.message.reply_text("Usage: Reply karke <code>/unmuter</code> ya <code>/unmuter @username/id</code>", parse_mode=ParseMode.HTML)
-        raise ApplicationHandlerStop
-    r = _get_roles(update.effective_chat.id)
-    r.setdefault("muters", {}).pop(str(tid), None)
-    _save_roles(update.effective_chat.id, r)
-    await update.message.reply_text(f"<b>MUTER REMOVED:</b> <b>{escape(tname)}</b> (<code>{tid}</code>)", parse_mode=ParseMode.HTML)
-    raise ApplicationHandlerStop
-
-
-# ================= /padmin <0|1|2|3|4|5> =================
-
-async def cmd_padmin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message:
-        raise ApplicationHandlerStop
-    if not _is_owner(update):
-        await update.message.reply_text("Owner only.")
-        raise ApplicationHandlerStop
-    chat = update.effective_chat
-    if chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
-        await update.message.reply_text("Yeh command group mein use karein.")
-        raise ApplicationHandlerStop
-
-    if not context.args or not context.args[0].isdigit():
-        await update.message.reply_text(
-            "Usage: User ko reply karke:\n"
-            "<code>/padmin 0</code> — No power + title: Speak Permission\n"
-            "<code>/padmin 1</code> — Delete Messages only\n"
-            "<code>/padmin 2</code> — All except Ban, Info Change, Add Admins\n"
-            "<code>/padmin 3</code> — All except Info Change & Add Admins\n"
-            "<code>/padmin 4</code> — All except Add Admins\n"
-            "<code>/padmin 5</code> — Full Admin Powers",
+        await msg.reply_text(
+            _quote("Usage", f"{escape(_sc('reply or use'))} <code>/p {role} @username</code>"),
             parse_mode=ParseMode.HTML,
         )
         raise ApplicationHandlerStop
+    mention = _mention_html(tid, tname, tuname)
+    r = _get_roles(chat.id)
+    if role == "mod":
+        r.setdefault("mods", {})[str(tid)] = tname
+        _save_roles(chat.id, r)
+        await msg.reply_text(
+            _quote(
+                "Congratulations",
+                f"{mention} {escape(_sc('you are now a mod.'))}\n"
+                f"{escape(_sc('you can use these commands without admin:'))}\n"
+                f"• <code>.pban</code> / <code>.punban</code>\n"
+                f"• <code>.pmute</code> / <code>.punmute</code>\n"
+                f"• <code>.pwarn</code>",
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+    elif role == "unmod":
+        r.setdefault("mods", {}).pop(str(tid), None)
+        _save_roles(chat.id, r)
+        await msg.reply_text(
+            _quote("Mod Removed", f"{mention} {escape(_sc('is no longer a mod.'))}"),
+            parse_mode=ParseMode.HTML,
+        )
+    elif role in ("mute", "muter"):
+        r.setdefault("muters", {})[str(tid)] = tname
+        _save_roles(chat.id, r)
+        await msg.reply_text(
+            _quote(
+                "Congratulations",
+                f"{mention} {escape(_sc('you are now a muter.'))}\n"
+                f"{escape(_sc('you can use these commands without admin:'))}\n"
+                f"• <code>.pmute</code> / <code>.punmute</code>\n"
+                f"• <code>.pwarn</code>",
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+    elif role in ("unmute", "unmuter"):
+        r.setdefault("muters", {}).pop(str(tid), None)
+        _save_roles(chat.id, r)
+        await msg.reply_text(
+            _quote("Muter Removed", f"{mention} {escape(_sc('is no longer a muter.'))}"),
+            parse_mode=ParseMode.HTML,
+        )
 
-    level = int(context.args[0])
-    extra_arg = context.args[1] if len(context.args) > 1 else None
-    tid, tname = await _resolve_target(update, context, extra_arg)
+
+async def _do_admin(msg, chat, context, args, update: Update):
+    if not _is_owner(update):
+        await msg.reply_text(_quote("Access Denied", escape(_sc("owner only."))), parse_mode=ParseMode.HTML)
+        raise ApplicationHandlerStop
+    level = None
+    target_arg = None
+    for a in args:
+        if a.isdigit() and len(a) == 1 and int(a) in (0, 1, 2, 3, 4, 5) and level is None:
+            level = int(a)
+        elif target_arg is None:
+            target_arg = a
+    if level is None:
+        await msg.reply_text(
+            _quote(
+                "Usage",
+                f"{escape(_sc('reply or use'))} <code>/p admin @username 0-5</code>\n"
+                f"<code>0</code> — {escape(_sc('speak permission title only'))}\n"
+                f"<code>1</code> — {escape(_sc('delete messages only'))}\n"
+                f"<code>2</code> — {escape(_sc('all except ban info change add admins'))}\n"
+                f"<code>3</code> — {escape(_sc('all except info change and add admins'))}\n"
+                f"<code>4</code> — {escape(_sc('all except add admins'))}\n"
+                f"<code>5</code> — {escape(_sc('full admin powers'))}",
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+        raise ApplicationHandlerStop
+    tid, tname, tuname = await _resolve_target(update, target_arg, context)
     if not tid:
-        await update.message.reply_text("User ke message par reply karein ya <code>/padmin 1 @username</code> likhein.", parse_mode=ParseMode.HTML)
+        await msg.reply_text(
+            _quote("Usage", f"{escape(_sc('reply or use'))} <code>/p admin @username 0-5</code>"),
+            parse_mode=ParseMode.HTML,
+        )
         raise ApplicationHandlerStop
-
-    if level == 0:
-        rights = dict(
-            can_manage_chat=True,
-            can_delete_messages=False,
-            can_manage_video_chats=False,
-            can_restrict_members=False,
-            can_promote_members=False,
-            can_change_info=False,
-            can_invite_users=False,
-            can_pin_messages=False,
-        )
-        title = "Speak Permission"
-        desc = "No Powers (Title: Speak Permission)"
-    elif level == 1:
-        rights = dict(
-            can_manage_chat=True,
-            can_delete_messages=True,
-            can_manage_video_chats=False,
-            can_restrict_members=False,
-            can_promote_members=False,
-            can_change_info=False,
-            can_invite_users=False,
-            can_pin_messages=False,
-        )
-        title = "Admin L1"
-        desc = "Delete Messages Only"
-    elif level == 2:
-        rights = dict(
-            can_manage_chat=True,
-            can_delete_messages=True,
-            can_manage_video_chats=True,
-            can_restrict_members=False,
-            can_promote_members=False,
-            can_change_info=False,
-            can_invite_users=True,
-            can_pin_messages=True,
-        )
-        title = "Admin L2"
-        desc = "All except Ban, Info Change & Add Admins"
-    elif level == 3:
-        rights = dict(
-            can_manage_chat=True,
-            can_delete_messages=True,
-            can_manage_video_chats=True,
-            can_restrict_members=True,
-            can_promote_members=False,
-            can_change_info=False,
-            can_invite_users=True,
-            can_pin_messages=True,
-        )
-        title = "Admin L3"
-        desc = "All except Info Change & Add Admins"
-    elif level == 4:
-        rights = dict(
-            can_manage_chat=True,
-            can_delete_messages=True,
-            can_manage_video_chats=True,
-            can_restrict_members=True,
-            can_promote_members=False,
-            can_change_info=True,
-            can_invite_users=True,
-            can_pin_messages=True,
-        )
-        title = "Admin L4"
-        desc = "All except Add Admins"
-    elif level == 5:
-        rights = dict(
-            can_manage_chat=True,
-            can_delete_messages=True,
-            can_manage_video_chats=True,
-            can_restrict_members=True,
-            can_promote_members=True,
-            can_change_info=True,
-            can_invite_users=True,
-            can_pin_messages=True,
-        )
-        title = "Full Admin"
-        desc = "Full Admin Powers"
-    else:
-        await update.message.reply_text("Valid levels: <code>0, 1, 2, 3, 4, 5</code>", parse_mode=ParseMode.HTML)
-        raise ApplicationHandlerStop
-
+    mention = _mention_html(tid, tname, tuname)
+    level_map = {
+        0: (dict(can_manage_chat=True, can_delete_messages=False, can_manage_video_chats=False, can_restrict_members=False, can_promote_members=False, can_change_info=False, can_invite_users=False, can_pin_messages=False), "Speak Permission", "no powers title speak permission"),
+        1: (dict(can_manage_chat=True, can_delete_messages=True, can_manage_video_chats=False, can_restrict_members=False, can_promote_members=False, can_change_info=False, can_invite_users=False, can_pin_messages=False), "Admin L1", "delete messages only"),
+        2: (dict(can_manage_chat=True, can_delete_messages=True, can_manage_video_chats=True, can_restrict_members=False, can_promote_members=False, can_change_info=False, can_invite_users=True, can_pin_messages=True), "Admin L2", "all except ban info change and add admins"),
+        3: (dict(can_manage_chat=True, can_delete_messages=True, can_manage_video_chats=True, can_restrict_members=True, can_promote_members=False, can_change_info=False, can_invite_users=True, can_pin_messages=True), "Admin L3", "all except info change and add admins"),
+        4: (dict(can_manage_chat=True, can_delete_messages=True, can_manage_video_chats=True, can_restrict_members=True, can_promote_members=False, can_change_info=True, can_invite_users=True, can_pin_messages=True), "Admin L4", "all except add admins"),
+        5: (dict(can_manage_chat=True, can_delete_messages=True, can_manage_video_chats=True, can_restrict_members=True, can_promote_members=True, can_change_info=True, can_invite_users=True, can_pin_messages=True), "Full Admin", "full admin powers"),
+    }
+    rights, title, desc = level_map[level]
     try:
         await context.bot.promote_chat_member(chat_id=chat.id, user_id=tid, **rights)
         try:
             await context.bot.set_chat_administrator_custom_title(chat_id=chat.id, user_id=tid, custom_title=title)
         except Exception:
             pass
-        await update.message.reply_text(
-            f"<b>ADMIN UPDATED (Level {level})</b>\n"
-            f"User: <b>{escape(tname)}</b> (<code>{tid}</code>)\n"
-            f"Powers: {escape(desc)}",
+        await msg.reply_text(
+            _quote(
+                f"Congratulations Admin Level {level}",
+                f"{mention} {escape(_sc('is now promoted.'))}\n"
+                f"{escape(_sc('powers:'))} {escape(_sc(desc))}",
+            ),
             parse_mode=ParseMode.HTML,
         )
     except Exception as e:
-        await update.message.reply_text(
-            f"<b>Promote Failed:</b> <code>{escape(str(e)[:140])}</code>\n"
-            f"<i>Check karein ki bot ke paas 'Add New Admins' permission hai.</i>",
+        await msg.reply_text(
+            _quote("Promote Failed", f"<code>{escape(str(e)[:140])}</code>"),
             parse_mode=ParseMode.HTML,
         )
     raise ApplicationHandlerStop
 
 
-# ================= DOT COMMANDS (.ban/.pban, .unban/.punban, .mute/.pmute, .unmute/.punmute, .warn/.pwarn) =================
-
-async def handle_dot_commands(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    msg = update.effective_message
-    chat = update.effective_chat
-    user = update.effective_user
-    if not msg or not chat or not user or not msg.text:
-        return
-    if chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
-        return
-
-    parts = msg.text.strip().split(maxsplit=1)
-    cmd = parts[0].lower()
-    valid_cmds = (".ban", ".pban", ".unban", ".punban", ".mute", ".pmute", ".unmute", ".punmute", ".warn", ".pwarn")
-    if cmd not in valid_cmds:
-        return
-
-    arg = parts[1].strip() if len(parts) > 1 else None
-    tid, tname = await _resolve_target(update, context, arg)
-
-    if cmd in (".ban", ".pban", ".unban", ".punban"):
+async def _do_action(msg, chat, user, context, action: str, target_arg: Optional[str], update: Update):
+    if action in ("ban", "unban"):
         if not _has_mod(chat.id, user.id):
-            await msg.reply_text("Sirf Owner ya <code>/mod</code> hi ban/unban kar sakta hai.", parse_mode=ParseMode.HTML)
+            await msg.reply_text(
+                _quote("Access Denied", f"{escape(_sc('only owner or mod can use this.'))}"),
+                parse_mode=ParseMode.HTML,
+            )
             raise ApplicationHandlerStop
     else:
         if not _has_muter(chat.id, user.id):
-            await msg.reply_text("Sirf Owner, <code>/mod</code>, ya <code>/muter</code> hi mute/warn kar sakta hai.", parse_mode=ParseMode.HTML)
+            await msg.reply_text(
+                _quote("Access Denied", f"{escape(_sc('only owner mod or muter can use this.'))}"),
+                parse_mode=ParseMode.HTML,
+            )
             raise ApplicationHandlerStop
 
+    tid, tname, tuname = await _resolve_target(update, target_arg, context)
     if not tid:
-        await msg.reply_text(f"Usage: User ke message par reply karke <code>{cmd}</code> ya <code>{cmd} @username/id</code>", parse_mode=ParseMode.HTML)
+        await msg.reply_text(
+            _quote("Usage", f"{escape(_sc('reply or use'))} <code>.p{action} @username</code>"),
+            parse_mode=ParseMode.HTML,
+        )
         raise ApplicationHandlerStop
+    mention = _mention_html(tid, tname, tuname)
 
     try:
-        if cmd in (".ban", ".pban"):
+        if action == "ban":
             await context.bot.ban_chat_member(chat.id, tid)
-            await msg.reply_text(f"<b>BANNED:</b> <b>{escape(tname)}</b> (<code>{tid}</code>)", parse_mode=ParseMode.HTML)
-        elif cmd in (".unban", ".punban"):
+            await msg.reply_text(
+                _quote("Banned", f"{mention} {escape(_sc('has been banned from the chat.'))}"),
+                parse_mode=ParseMode.HTML,
+            )
+        elif action == "unban":
             await context.bot.unban_chat_member(chat.id, tid, only_if_banned=True)
-            await msg.reply_text(f"<b>UNBANNED:</b> <b>{escape(tname)}</b> (<code>{tid}</code>)", parse_mode=ParseMode.HTML)
-        elif cmd in (".mute", ".pmute"):
+            await msg.reply_text(
+                _quote("Unbanned", f"{mention} {escape(_sc('has been unbanned.'))}"),
+                parse_mode=ParseMode.HTML,
+            )
+        elif action == "mute":
             await context.bot.restrict_chat_member(chat.id, tid, permissions=ChatPermissions(can_send_messages=False))
-            await msg.reply_text(f"<b>MUTED:</b> <b>{escape(tname)}</b> (<code>{tid}</code>)", parse_mode=ParseMode.HTML)
-        elif cmd in (".unmute", ".punmute"):
+            await msg.reply_text(
+                _quote("Muted", f"{mention} {escape(_sc('has been muted in the chat.'))}"),
+                parse_mode=ParseMode.HTML,
+            )
+        elif action == "unmute":
             await context.bot.restrict_chat_member(
                 chat.id,
                 tid,
@@ -374,8 +325,11 @@ async def handle_dot_commands(update: Update, context: ContextTypes.DEFAULT_TYPE
                     can_add_web_page_previews=True,
                 ),
             )
-            await msg.reply_text(f"<b>UNMUTED:</b> <b>{escape(tname)}</b> (<code>{tid}</code>)", parse_mode=ParseMode.HTML)
-        elif cmd in (".warn", ".pwarn"):
+            await msg.reply_text(
+                _quote("Unmuted", f"{mention} {escape(_sc('has been unmuted.'))}"),
+                parse_mode=ParseMode.HTML,
+            )
+        elif action == "warn":
             warns = _load_json(WARNS_FILE, {})
             g_w = warns.setdefault(str(chat.id), {})
             cnt = int(g_w.get(str(tid), 0)) + 1
@@ -384,32 +338,89 @@ async def handle_dot_commands(update: Update, context: ContextTypes.DEFAULT_TYPE
                 _save_json(WARNS_FILE, warns)
                 await context.bot.restrict_chat_member(chat.id, tid, permissions=ChatPermissions(can_send_messages=False))
                 await msg.reply_text(
-                    f"<b>3/3 WARN — AUTO MUTED:</b> <b>{escape(tname)}</b> (<code>{tid}</code>)",
+                    _quote("Auto Muted", f"{mention} {escape(_sc('reached 3/3 warnings and is now muted.'))}"),
                     parse_mode=ParseMode.HTML,
                 )
             else:
                 g_w[str(tid)] = cnt
                 _save_json(WARNS_FILE, warns)
                 await msg.reply_text(
-                    f"<b>WARNED ({cnt}/3):</b> <b>{escape(tname)}</b> (<code>{tid}</code>)",
+                    _quote("Warned", f"{mention} {escape(_sc(f'warning {cnt}/3.'))}"),
                     parse_mode=ParseMode.HTML,
                 )
     except Exception as e:
-        await msg.reply_text(f"<b>Action Failed:</b> <code>{escape(str(e)[:120])}</code>", parse_mode=ParseMode.HTML)
-
+        await msg.reply_text(
+            _quote("Action Failed", f"<code>{escape(str(e)[:120])}</code>"),
+            parse_mode=ParseMode.HTML,
+        )
     raise ApplicationHandlerStop
 
 
+async def cmd_slash_p(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.effective_message
+    chat = update.effective_chat
+    if not msg or not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    args = list(context.args or [])
+    if not args:
+        await msg.reply_text(
+            _quote(
+                "Power Commands",
+                f"• <code>/p mod @username</code> — {escape(_sc('grant mod power'))}\n"
+                f"• <code>/p mute @username</code> — {escape(_sc('grant muter power'))}\n"
+                f"• <code>/p admin @username 0-5</code> — {escape(_sc('set admin level'))}",
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+        raise ApplicationHandlerStop
+    sub = args[0].lower()
+    rest = args[1:]
+    if sub in ("mod", "unmod", "mute", "muter", "unmute", "unmuter"):
+        await _do_grant(msg, chat, context, sub, rest[0] if rest else None, update)
+        raise ApplicationHandlerStop
+    if sub in ("admin", "padmin"):
+        await _do_admin(msg, chat, context, rest, update)
+
+
+async def handle_prefix_commands(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if not msg or not chat or not user or not msg.text:
+        return
+    if chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    parts = msg.text.strip().split()
+    if not parts:
+        return
+    cmd = parts[0].lower()
+    args = parts[1:]
+
+    # Owner grant via p!mod / p!muter / p!admin
+    if cmd in ("p!mod", "p!unmod", "p!muter", "p!unmuter"):
+        await _do_grant(msg, chat, context, cmd.replace("p!", ""), args[0] if args else None, update)
+        raise ApplicationHandlerStop
+    if cmd in ("p!admin", "p!padmin"):
+        await _do_admin(msg, chat, context, args, update)
+
+    # Actions via .pban/.pmute/.pwarn OR p!ban/p!mute/p!warn
+    action_map = {
+        ".pban": "ban", "p!ban": "ban",
+        ".punban": "unban", "p!unban": "unban",
+        ".pmute": "mute", "p!mute": "mute",
+        ".punmute": "unmute", "p!unmute": "unmute",
+        ".pwarn": "warn", "p!warn": "warn",
+    }
+    if cmd in action_map:
+        await _do_action(msg, chat, user, context, action_map[cmd], args[0] if args else None, update)
+
+
 def register_mod_admin(application) -> None:
-    application.add_handler(CommandHandler("mod", cmd_mod), group=-1)
-    application.add_handler(CommandHandler("unmod", cmd_unmod), group=-1)
-    application.add_handler(CommandHandler("muter", cmd_muter), group=-1)
-    application.add_handler(CommandHandler("unmuter", cmd_unmuter), group=-1)
-    application.add_handler(CommandHandler(["padmin", "p-admin"], cmd_padmin), group=-1)
+    application.add_handler(CommandHandler("p", cmd_slash_p), group=-1)
     application.add_handler(
         MessageHandler(
-            filters.ChatType.GROUPS & filters.TEXT & filters.Regex(r"^\.(ban|pban|unban|punban|mute|pmute|unmute|punmute|warn|pwarn)\b"),
-            handle_dot_commands,
+            filters.ChatType.GROUPS & filters.TEXT & filters.Regex(r"(?i)^(p!|\.p)"),
+            handle_prefix_commands,
         ),
         group=-1,
     )
