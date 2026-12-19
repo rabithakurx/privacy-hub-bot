@@ -315,7 +315,7 @@ def build_match_pdf(code: str) -> str:
         "rounds": [],
     }
     mode_name = ascii_safe(rec.get("mode") or "Royal Tournament")
-    group_name = ascii_safe(rec.get("chat_title") or "PRIVACY HUB")
+    raw_grp = ascii_safe(rec.get("chat_title") or "").strip("|- "); group_name = raw_grp or "PRIVACY HUB"
     chat_limit = ascii_safe(rec.get("chat_limit") or rec.get("chats") or "-")
     winner_name = ascii_safe(rec.get("winner") or "-")
     winner_id = ascii_safe(rec.get("winner_id") or "-")
