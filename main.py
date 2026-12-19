@@ -3222,6 +3222,8 @@ def main():
     register_tier_system(app)
     from ph_delme import register_delme
     register_delme(app)
+    from ph_acceptreq import register_acceptreq
+    register_acceptreq(app)
     app.run_polling(drop_pending_updates=True)
 
 
