@@ -440,6 +440,130 @@ def build_match_pdf(code: str) -> str:
     return out_path
 
 
+
+def build_telegraph_proof(code: str) -> str:
+    import urllib.parse
+    import urllib.request
+
+    clean_code = clean_text(code).strip().upper()
+    store = _load_store()
+    rec = store.get("by_code", {}).get(clean_code) or {
+        "code": clean_code or "PH-00000",
+        "mode": "Royal Tournament",
+        "chat_title": "PRIVACY HUB",
+        "bot_username": BOT_USERNAME,
+        "created_at": datetime.now().strftime("%d-%m-%Y %I:%M %p"),
+        "winner": "-",
+        "winner_id": "-",
+        "winner_username": "-",
+        "win_reason": "-",
+        "win_time": "-",
+        "prize": "-",
+        "chat_limit": "-",
+        "players": [],
+        "rounds": [],
+    }
+    mode_name = clean_text(rec.get("mode") or "Royal Tournament")
+    raw_grp = clean_text(rec.get("chat_title") or "").strip("|- ")
+    group_name = raw_grp or "PRIVACY HUB"
+    chat_limit = clean_text(rec.get("chat_limit") or rec.get("chats") or "-")
+    winner_name = clean_text(rec.get("winner") or "-")
+    winner_id = clean_text(rec.get("winner_id") or "-")
+    winner_user = clean_text(rec.get("winner_username") or "-")
+    players = rec.get("players") or []
+    rounds = rec.get("rounds") or []
+
+    # Cache telegraph access token in store so we don't recreate every time
+    token = store.get("telegraph_token")
+    if not token:
+        acc_req = urllib.request.urlopen(
+            "https://api.telegra.ph/createAccount?short_name=PrivacyHub&author_name=Rabi%20Thakur&author_url=https://t.me/rabithakurx",
+            timeout=10,
+        )
+        acc_data = json.loads(acc_req.read().decode("utf-8"))
+        token = acc_data["result"]["access_token"]
+        store["telegraph_token"] = token
+        _save_store(store)
+
+    # Build clean Telegraph Node content
+    nodes = [
+        {"tag": "h3", "children": [f"{mode_name} — Official Match Audit"]},
+        {"tag": "p", "children": [
+            {"tag": "b", "children": ["Group: "]}, f"{group_name}  |  ",
+            {"tag": "b", "children": ["Code: "]}, rec["code"],
+        ]},
+        {"tag": "p", "children": [
+            {"tag": "b", "children": ["Match Chats: "]}, f"{chat_limit}  |  ",
+            {"tag": "b", "children": ["Total Players: "]}, f"{len(players)}  |  ",
+            {"tag": "b", "children": ["Prize: "]}, clean_text(rec.get("prize", "-")),
+        ]},
+        {"tag": "p", "children": [
+            {"tag": "b", "children": ["Started: "]}, f"{clean_text(rec.get('created_at', '-'))}  |  ",
+            {"tag": "b", "children": ["Finished: "]}, clean_text(rec.get("win_time", rec.get("finished_at", "-"))),
+        ]},
+        {"tag": "blockquote", "children": [
+            {"tag": "b", "children": ["FINAL WINNER: "]},
+            f"{winner_name} ({winner_user}, ID: {winner_id}) — {clean_text(rec.get('win_reason', '-'))}",
+        ]},
+        {"tag": "h4", "children": [f"1. Players List ({len(players)} Joined)"]},
+    ]
+
+    if not players:
+        nodes.append({"tag": "p", "children": [f"1. {winner_name} ({winner_user}) | ID: {winner_id}"]})
+    else:
+        p_items = []
+        for i, pl in enumerate(players, 1):
+            p_items.append({
+                "tag": "li",
+                "children": [f"{clean_text(pl.get('name', '-'))} ({clean_text(pl.get('username', '-'))}) — ID: {clean_text(pl.get('user_id', '-'))}"],
+            })
+        nodes.append({"tag": "ol", "children": p_items})
+
+    nodes.append({"tag": "h4", "children": [f"2. Round-by-Round Throws & Winners ({len(rounds)} Entries)"]})
+    if not rounds:
+        nodes.append({"tag": "p", "children": ["No individual round throws logged yet."]})
+    else:
+        r_items = []
+        for r in rounds:
+            rnd = clean_text(r.get("round", "?"))
+            tm = clean_text(r.get("time", "-"))
+            pl = clean_text(r.get("player", "-"))
+            uid = clean_text(r.get("user_id", "-"))
+            em = clean_text(r.get("emoji", "🎲"))
+            sc_val = clean_text(r.get("rolls", "-"))
+            st = clean_text(r.get("status", "Played"))
+            r_items.append({
+                "tag": "li",
+                "children": [f"R{rnd} [{tm}] {pl} (ID: {uid}) — {em} {sc_val} → {st}"],
+            })
+        nodes.append({"tag": "ul", "children": r_items})
+
+    nodes.append({"tag": "hr"})
+    nodes.append({"tag": "p", "children": [
+        {"tag": "i", "children": [f"Created by @rabithakurx  |  {group_name}  |  Code: {rec['code']}"]}
+    ]})
+
+    payload = urllib.parse.urlencode({
+        "access_token": token,
+        "title": f"{mode_name} [{rec['code']}]",
+        "author_name": "@rabithakurx",
+        "author_url": "https://t.me/rabithakurx",
+        "content": json.dumps(nodes, ensure_ascii=False),
+        "return_content": "false",
+    }).encode("utf-8")
+
+    req = urllib.request.Request("https://api.telegra.ph/createPage", data=payload, method="POST")
+    resp = urllib.request.urlopen(req, timeout=15)
+    data = json.loads(resp.read().decode("utf-8"))
+    if not data.get("ok"):
+        raise RuntimeError(data.get("error", "Telegraph error"))
+    url = data["result"]["url"]
+    rec["telegraph_url"] = url
+    store["by_code"][rec["code"]] = rec
+    _save_store(store)
+    return url
+
+
 def build_help_html() -> str:
     return (
         f"<b>{escape(sc(BRAND_TITLE))}</b> — <code>/helpme</code>\n"
@@ -618,12 +742,18 @@ async def cmd_proofroyal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         entries = list(reversed(store.get("royal", [])))
         idx = int(token) - 1 if token.isdigit() else 0
         code = entries[idx]["code"] if 0 <= idx < len(entries) else get_active_code(update.effective_chat.id, "royal")
-    pdf_path = build_match_pdf(code)
-    with open(pdf_path, "rb") as fh:
-        await update.message.reply_document(
-            document=fh,
-            filename=os.path.basename(pdf_path),
-            caption=f"<b>{escape(sc('royal audit pdf'))}</b> — <code>{escape(code)}</code>",
+    try:
+        url = build_telegraph_proof(code)
+        await update.message.reply_text(
+            f"<b>{escape(sc('match proof ready'))}</b> — <code>{escape(code)}</code>\n"
+            f"<blockquote><a href=\"{escape(url)}\">Open Instant View Match Audit</a></blockquote>\n"
+            f"<i>{escape(sc('created by @rabithakurx'))}</i>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open Match Proof", url=url)]]),
+        )
+    except Exception as e:
+        await update.message.reply_text(
+            f"<b>{escape(sc('proof error'))}</b>: <code>{escape(str(e)[:120])}</code>",
             parse_mode=ParseMode.HTML,
         )
     raise ApplicationHandlerStop
@@ -643,12 +773,18 @@ async def cmd_proofgw(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         entries = list(reversed(store.get("gw", [])))
         idx = int(token) - 1 if token.isdigit() else 0
         code = entries[idx]["code"] if 0 <= idx < len(entries) else get_active_code(update.effective_chat.id, "gw")
-    pdf_path = build_match_pdf(code)
-    with open(pdf_path, "rb") as fh:
-        await update.message.reply_document(
-            document=fh,
-            filename=os.path.basename(pdf_path),
-            caption=f"<b>{escape(sc('gw royal audit pdf'))}</b> — <code>{escape(code)}</code>",
+    try:
+        url = build_telegraph_proof(code)
+        await update.message.reply_text(
+            f"<b>{escape(sc('match proof ready'))}</b> — <code>{escape(code)}</code>\n"
+            f"<blockquote><a href=\"{escape(url)}\">Open Instant View Match Audit</a></blockquote>\n"
+            f"<i>{escape(sc('created by @rabithakurx'))}</i>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open Match Proof", url=url)]]),
+        )
+    except Exception as e:
+        await update.message.reply_text(
+            f"<b>{escape(sc('proof error'))}</b>: <code>{escape(str(e)[:120])}</code>",
             parse_mode=ParseMode.HTML,
         )
     raise ApplicationHandlerStop
@@ -661,12 +797,18 @@ async def cmd_verify(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if not re.fullmatch(r"PH-[A-Z0-9]{4,10}", code):
         await update.message.reply_text("Usage: <code>/verify PH-69XGH</code>", parse_mode=ParseMode.HTML)
         raise ApplicationHandlerStop
-    pdf_path = build_match_pdf(code)
-    with open(pdf_path, "rb") as fh:
-        await update.message.reply_document(
-            document=fh,
-            filename=os.path.basename(pdf_path),
-            caption=f"<b>{escape(sc('verified match pdf'))}</b> — <code>{escape(code)}</code>",
+    try:
+        url = build_telegraph_proof(code)
+        await update.message.reply_text(
+            f"<b>{escape(sc('match proof ready'))}</b> — <code>{escape(code)}</code>\n"
+            f"<blockquote><a href=\"{escape(url)}\">Open Instant View Match Audit</a></blockquote>\n"
+            f"<i>{escape(sc('created by @rabithakurx'))}</i>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open Match Proof", url=url)]]),
+        )
+    except Exception as e:
+        await update.message.reply_text(
+            f"<b>{escape(sc('proof error'))}</b>: <code>{escape(str(e)[:120])}</code>",
             parse_mode=ParseMode.HTML,
         )
     raise ApplicationHandlerStop
