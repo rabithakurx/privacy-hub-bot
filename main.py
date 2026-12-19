@@ -3220,6 +3220,8 @@ def main():
     register_menu_and_help_fix(app)
     register_helpers_and_timers(app)
     register_tier_system(app)
+    from ph_delme import register_delme
+    register_delme(app)
     app.run_polling(drop_pending_updates=True)
 
 
