@@ -1,3 +1,4 @@
+from ph_help_back import register_help_back
 from ph_menu_and_help_fix import register_menu_and_help_fix
 from ph_mod_admin import register_mod_admin
 import asyncio
@@ -3212,6 +3213,7 @@ def main():
     print("✅ Privacy Hub Bot is now running!")
     from ph_unified_suite import register_ph_unified_suite
     register_ph_unified_suite(app)
+    register_help_back(app)
     register_mod_admin(app)
     register_menu_and_help_fix(app)
     app.run_polling(drop_pending_updates=True)
