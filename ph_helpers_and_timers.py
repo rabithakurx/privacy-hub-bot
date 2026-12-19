@@ -227,11 +227,11 @@ async def handle_pmute_pkick(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 def register_helpers_and_timers(application) -> None:
-    application.add_handler(CommandHandler(["phelpers", "phelper"], cmd_phelper), group=-30)
+    application.add_handler(CommandHandler(["phelpers", "phelper"], cmd_phelper), group=-50)
     application.add_handler(
         MessageHandler(
             filters.ChatType.GROUPS & filters.TEXT & filters.Regex(r"(?i)^(\.p|p!|/p)(mute|kick)\b"),
             handle_pmute_pkick,
         ),
-        group=-18,
+        group=-50,
     )

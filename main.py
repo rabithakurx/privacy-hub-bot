@@ -1,3 +1,4 @@
+from ph_helpers_and_timers import register_helpers_and_timers
 from ph_help_back import register_help_back
 from ph_menu_and_help_fix import register_menu_and_help_fix
 from ph_mod_admin import register_mod_admin
@@ -3216,6 +3217,7 @@ def main():
     register_help_back(app)
     register_mod_admin(app)
     register_menu_and_help_fix(app)
+    register_helpers_and_timers(app)
     app.run_polling(drop_pending_updates=True)
 
 
