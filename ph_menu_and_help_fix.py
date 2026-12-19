@@ -69,7 +69,7 @@ OWNER_EXTRA_HELP_HTML = "\n" + _quote(
     f"• <code>.pban</code> / <code>.punban</code> / <code>.pmute</code> / <code>.punmute</code> / <code>.pwarn</code>\n"
     f"• <code>/padmin @username 0-5</code> — {escape(_sc('set telegram admin level'))}\n"
     f"• <code>/pban</code> / <code>/unpban</code> / <code>/pbanlist</code> — {escape(_sc('global ban'))}\n"
-    f"• <code>/chat</code> / <code>/rank me</code> / <code>/rank all</code> — {escape(_sc('chat ranking'))}",
+    f"• <code>/chatrank</code> / <code>/rank me</code> / <code>/rank all</code> — {escape(_sc('chat ranking'))}",
 )
 
 

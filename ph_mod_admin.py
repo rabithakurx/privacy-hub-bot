@@ -159,14 +159,19 @@ async def _do_grant(msg, chat, context, role: str, target_arg: Optional[str], up
     if role == "mod":
         r.setdefault("mods", {})[str(tid)] = tname
         _save_roles(chat.id, r)
+        gname = chat.title or "Privacy Hub"
         await msg.reply_text(
             _quote(
                 "Congratulations",
-                f"{mention} {escape(_sc('you are now a mod.'))}\n"
-                f"{escape(_sc('you can use these commands without admin:'))}\n"
-                f"• <code>.pban</code> / <code>.punban</code>\n"
-                f"• <code>.pmute</code> / <code>.punmute</code>\n"
-                f"• <code>.pwarn</code>",
+                f"{mention} {escape(_sc(f'you are the mod of {gname}.'))}\n\n"
+                f"<b>{escape(_sc('Your Powers (Without Admin)'))}</b>\n"
+                f"• <code>.pban</code> / <code>p!ban</code> — {escape(_sc('ban any user'))}\n"
+                f"• <code>.punban</code> / <code>p!unban</code> — {escape(_sc('unban user'))}\n"
+                f"• <code>.pmute</code> / <code>p!mute</code> — {escape(_sc('mute user'))}\n"
+                f"• <code>.punmute</code> / <code>p!unmute</code> — {escape(_sc('unmute user'))}\n"
+                f"• <code>.pwarn</code> / <code>p!warn</code> — {escape(_sc('warn user (3 warn auto-mute)'))}\n"
+                f"• <code>.punwarn</code> / <code>p!unwarn</code> — {escape(_sc('remove 1 warn'))}\n\n"
+                f"<i>{escape(_sc('How To Use:'))} {escape(_sc('reply to message or add @username'))}</i>",
             ),
             parse_mode=ParseMode.HTML,
         )
@@ -180,13 +185,17 @@ async def _do_grant(msg, chat, context, role: str, target_arg: Optional[str], up
     elif role in ("mute", "muter"):
         r.setdefault("muters", {})[str(tid)] = tname
         _save_roles(chat.id, r)
+        gname = chat.title or "Privacy Hub"
         await msg.reply_text(
             _quote(
                 "Congratulations",
-                f"{mention} {escape(_sc('you are now a muter.'))}\n"
-                f"{escape(_sc('you can use these commands without admin:'))}\n"
-                f"• <code>.pmute</code> / <code>.punmute</code>\n"
-                f"• <code>.pwarn</code>",
+                f"{mention} {escape(_sc(f'you are the muter of {gname}.'))}\n\n"
+                f"<b>{escape(_sc('Your Powers (Without Admin)'))}</b>\n"
+                f"• <code>.pmute</code> / <code>p!mute</code> — {escape(_sc('mute user'))}\n"
+                f"• <code>.punmute</code> / <code>p!unmute</code> — {escape(_sc('unmute user'))}\n"
+                f"• <code>.pwarn</code> / <code>p!warn</code> — {escape(_sc('warn user (3 warn auto-mute)'))}\n"
+                f"• <code>.punwarn</code> / <code>p!unwarn</code> — {escape(_sc('remove 1 warn'))}\n\n"
+                f"<i>{escape(_sc('How To Use:'))} {escape(_sc('reply to message or add @username'))}</i>",
             ),
             parse_mode=ParseMode.HTML,
         )
@@ -323,6 +332,13 @@ async def _do_action(msg, chat, user, context, action: str, target_arg: Optional
                 g_w[str(tid)] = cnt
                 _save_json(WARNS_FILE, warns)
                 await msg.reply_text(_quote("Warned", f"{mention} {escape(_sc(f'warning {cnt}/3.'))}"), parse_mode=ParseMode.HTML)
+        elif action == "unwarn":
+            warns = _load_json(WARNS_FILE, {})
+            g_w = warns.setdefault(str(chat.id), {})
+            cnt = max(0, int(g_w.get(str(tid), 0)) - 1)
+            g_w[str(tid)] = cnt
+            _save_json(WARNS_FILE, warns)
+            await msg.reply_text(_quote("Unwarned", f"{mention} {escape(_sc(f'warnings now {cnt}/3.'))}"), parse_mode=ParseMode.HTML)
     except Exception as e:
         await msg.reply_text(_quote("Action Failed", f"<code>{escape(str(e)[:120])}</code>"), parse_mode=ParseMode.HTML)
     raise ApplicationHandlerStop
@@ -374,6 +390,7 @@ async def handle_prefix_commands(update: Update, context: ContextTypes.DEFAULT_T
         ".pmute": "mute", "p!mute": "mute",
         ".punmute": "unmute", "p!unmute": "unmute",
         ".pwarn": "warn", "p!warn": "warn",
+        ".punwarn": "unwarn", "p!unwarn": "unwarn",
     }
     if cmd in action_map:
         await _do_action(msg, chat, user, context, action_map[cmd], args[0] if args else None, update)
