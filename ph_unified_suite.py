@@ -333,82 +333,93 @@ def build_match_pdf(code: str) -> str:
     store = _load_store()
     rec = store.get("by_code", {}).get(clean_code) or {
         "code": clean_code or "PH-00000",
-        "mode": "Royal Tournament",
+        "mode": "Royal Tournament (Survival)",
         "chat_title": BRAND_TITLE,
         "bot_username": BOT_USERNAME,
         "created_at": datetime.now().strftime("%d-%m-%Y %I:%M %p"),
         "winner": "-",
+        "winner_id": "-",
         "win_reason": "-",
         "win_time": "-",
         "prize": "-",
+        "chat_limit": "-",
         "players": [],
         "rounds": [],
     }
     mode_name = ascii_safe(rec.get("mode") or "Royal Tournament")
     group_name = ascii_safe(rec.get("chat_title") or "PRIVACY HUB")
-    bot_user = ascii_safe(rec.get("bot_username") or BOT_USERNAME)
+    chat_limit = ascii_safe(rec.get("chat_limit") or rec.get("chats") or "-")
+    winner_name = ascii_safe(rec.get("winner") or "-")
+    winner_id = ascii_safe(rec.get("winner_id") or "-")
+    players = rec.get("players") or []
+    rounds = rec.get("rounds") or []
     out_path = os.path.join(tempfile.gettempdir(), f"{safe_slug(mode_name)}_{rec['code']}.pdf")
 
     all_lines: List[str] = [
-        "=" * 92,
-        f"  {mode_name.upper()}  --  OFFICIAL MATCH AUDIT STATEMENT",
-        "=" * 92,
-        f"  Verification Code : {rec['code']}",
-        f"  Group             : {group_name}    |    Bot: {bot_user}",
-        f"  Started At        : {ascii_safe(rec.get('created_at','-'))}",
-        f"  Finished / Win At : {ascii_safe(rec.get('win_time', rec.get('finished_at','-')))}",
-        f"  Match Winner      : {ascii_safe(rec.get('winner','-'))}",
-        f"  Prize             : {ascii_safe(rec.get('prize','-'))}",
-        f"  Win Reason        : {ascii_safe(rec.get('win_reason','-'))}",
-        "-" * 92,
-        "  1. PLAYERS SUMMARY (NAME / @USERNAME / USER ID)",
-        "-" * 92,
-        f"  {'#':<4} {'PLAYER NAME':<28} {'USERNAME':<24} {'USER ID':<18}",
-        "-" * 92,
+        "=" * 84,
+        f"  {mode_name.upper()}  --  COMPLETE MATCH REPORT",
+        "=" * 84,
+        f"  Royal / Match Name : {mode_name}",
+        f"  Group Name         : {group_name}",
+        f"  Verification Code  : {rec['code']}",
+        f"  Match Chats Limit  : {chat_limit}",
+        f"  Total Players      : {len(players)}",
+        f"  Prize Pool         : {ascii_safe(rec.get('prize','-'))}",
+        f"  Match Started      : {ascii_safe(rec.get('created_at','-'))}",
+        f"  Match Finished     : {ascii_safe(rec.get('win_time', rec.get('finished_at','-')))}",
+        f"  FINAL WINNER       : {winner_name}  (ID: {winner_id})",
+        f"  Win Reason         : {ascii_safe(rec.get('win_reason','-'))}",
+        "-" * 84,
+        f"  1. ALL PLAYERS ({len(players)} TOTAL)  --  NAME | @USERNAME | USER ID",
+        "-" * 84,
+        f"  {'#':<4} {'PLAYER NAME':<26} {'USERNAME':<22} {'USER ID':<18}",
+        "-" * 84,
     ]
-    players = rec.get("players") or []
     if not players:
-        all_lines.append(f"  {'1':<4} {ascii_safe(rec.get('winner','-'))[:27]:<28} {'-':<24} {'-':<18}")
+        all_lines.append(f"  {'1':<4} {winner_name[:25]:<26} {'-':<22} {winner_id[:17]:<18}")
     else:
-        for i, p in enumerate(players, 1):
+        for i, pl in enumerate(players, 1):
             all_lines.append(
-                f"  {str(i):<4} {ascii_safe(p.get('name','-'))[:27]:<28} "
-                f"{ascii_safe(p.get('username','-'))[:23]:<24} {ascii_safe(p.get('user_id','-'))[:17]:<18}"
+                f"  {str(i):<4} {ascii_safe(pl.get('name','-'))[:25]:<26} "
+                f"{ascii_safe(pl.get('username','-'))[:21]:<22} {ascii_safe(pl.get('user_id','-'))[:17]:<18}"
             )
 
     all_lines.extend([
         "",
-        "-" * 92,
-        "  2. ROUND-BY-ROUND DICE THROW, SCORE & WINNER STATEMENT",
-        "-" * 92,
-        f"  {'RND':<5} {'TIME':<12} {'PLAYER':<22} {'TYPE':<7} {'THROWS/SCORE':<16} {'RESULT/STATUS':<20}",
-        "-" * 92,
+        "-" * 84,
+        f"  2. ROUND-BY-ROUND THROWS, USER ID, SCORE & WINNER ({len(rounds)} ENTRIES)",
+        "-" * 84,
+        f"  {'RND':<5} {'TIME':<11} {'PLAYER (USER ID)':<28} {'DICE':<6} {'SCORE':<10} {'RESULT/WIN':<18}",
+        "-" * 84,
     ])
-    rounds = rec.get("rounds") or []
     if not rounds:
-        all_lines.append(f"  {'FINAL':<5} {ascii_safe(rec.get('finished_at','-'))[:11]:<12} {ascii_safe(rec.get('winner','-'))[:21]:<22} {'DICE':<7} {'-':<16} {'MATCH WINNER':<20}")
+        all_lines.append(
+            f"  {'FINAL':<5} {ascii_safe(rec.get('finished_at','-'))[:10]:<11} "
+            f"{(winner_name + ' (' + winner_id + ')')[:27]:<28} {'DICE':<6} {'-':<10} {'WINNER':<18}"
+        )
     else:
         for r in rounds:
             rnd = f"R{ascii_safe(r.get('round','?'))}"
-            tm = ascii_safe(r.get("time", "-"))[:11]
-            pl = ascii_safe(r.get("player", "-"))[:21]
-            em = ascii_safe(r.get("emoji", "DICE"))[:6]
-            sc_val = ascii_safe(r.get("rolls", "-"))[:15]
-            st = ascii_safe(r.get("status", "Played"))[:19]
-            all_lines.append(f"  {rnd:<5} {tm:<12} {pl:<22} {em:<7} {sc_val:<16} {st:<20}")
+            tm = ascii_safe(r.get("time", "-"))[:10]
+            p_nm = ascii_safe(r.get("player", "-"))
+            p_id = ascii_safe(r.get("user_id", "-"))
+            who = f"{p_nm} ({p_id})"[:27]
+            em = ascii_safe(r.get("emoji", "DICE"))[:5]
+            sc_val = ascii_safe(r.get("rolls", "-"))[:9]
+            st = ascii_safe(r.get("status", "Played"))[:17]
+            all_lines.append(f"  {rnd:<5} {tm:<11} {who:<28} {em:<6} {sc_val:<10} {st:<18}")
             note = ascii_safe(r.get("note", ""))
             if note and note != "-":
-                all_lines.append(f"        -> Note: {note[:80]}")
+                all_lines.append(f"        -> {note[:74]}")
 
     all_lines.extend([
-        "-" * 92,
-        f"  TOTAL ROUNDS LOGGED: {len(rounds)}   |   TOTAL PLAYERS: {len(players)}",
-        "=" * 92,
+        "-" * 84,
+        f"  MATCH WINNER: {winner_name} (ID: {winner_id})  |  TOTAL ROUNDS: {len(rounds)}",
+        "=" * 84,
     ])
 
-    # Split into pages of 60 lines each
-    pages = [all_lines[i:i + 60] for i in range(0, len(all_lines), 60)] or [all_lines]
-    footer = f"Group: {group_name} | Bot: {bot_user} | Code: {rec['code']}"
+    pages = [all_lines[i:i + 58] for i in range(0, len(all_lines), 58)] or [all_lines]
+    footer = f"Created by @rabithakurx  |  {group_name}  |  Code: {rec['code']}"
     return _build_multipage_pdf(pages, out_path, footer)
 
 
@@ -418,6 +429,7 @@ def build_help_html() -> str:
         f"<blockquote>"
         f"<b>{escape(sc('royal tournament'))}</b>\n"
         f"• <code>/royal</code> — {escape(sc('start a new royal tournament'))}\n"
+        f"• <code>/fstart</code> — ꜰᴏʀᴄᴇ ꜱᴛᴀʀᴛ (ꜱᴋɪᴘ 30ꜱ ᴅᴇʟᴀʏ)\n"
         f"• <code>/closeroyal</code> — {escape(sc('close active royal match'))}\n"
         f"• <code>/proofroyal</code> — {escape(sc('view royal logs with ph codes'))}\n"
         f"• <code>/proofroyal 1</code> — {escape(sc('download latest royal audit pdf'))}\n"
@@ -651,6 +663,20 @@ async def cb_owner_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not q:
         return
     d = q.data or ""
+    if d.startswith("ph_u_fstart:"):
+        cid_raw = d.split(":", 1)[1]
+        cid = int(cid_raw) if cid_raw.lstrip("-").isdigit() else update.effective_chat.id
+        ok = _trigger_force_start(context, cid)
+        if ok:
+            await q.answer("Force Started! Delay skipped.", show_alert=False)
+            await q.edit_message_text(
+                f"<b>{escape(sc('match force started'))}</b> ⚡\n"
+                f"<blockquote>{escape(sc('30s delay skipped — game starting now'))}</blockquote>",
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await q.answer("No waiting lobby found right now.", show_alert=True)
+        return
     if d.startswith("ph_u_upd:"):
         idx = int(d.split(":", 1)[1]) if d.split(":", 1)[1].isdigit() else 0
         await q.answer()
@@ -704,6 +730,60 @@ async def cb_owner_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await q.edit_message_text(f"<blockquote>{msg}</blockquote>", parse_mode=ParseMode.HTML, reply_markup=back_keyboard())
 
 
+
+
+def fstart_keyboard(chat_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⚡ F Start (Skip 30s Delay)", callback_data=f"ph_u_fstart:{chat_id}")]
+    ])
+
+
+def _trigger_force_start(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> bool:
+    """Marks the active game in chat_id to skip any 30s waiting delay and start immediately."""
+    games = context.bot_data.get("royal_games") or {}
+    g = games.get(chat_id) or games.get(str(chat_id))
+    if not isinstance(g, dict):
+        return False
+    g["force_start"] = True
+    g["countdown"] = 0
+    g["start_delay"] = 0
+    g["wait_seconds"] = 0
+    g["lobby_open"] = False
+    g["status"] = "running"
+    g["turn_busy"] = False
+    g["waiting_reroll"] = False
+    g["round_token"] = int(g.get("round_token", 0)) + 1
+    # Cancel any pending countdown job if present
+    job = g.get("start_job")
+    if job is not None:
+        try:
+            job.schedule_removal()
+        except Exception:
+            pass
+    return True
+
+
+async def cmd_fstart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.message:
+        raise ApplicationHandlerStop
+    chat_id = update.effective_chat.id
+    ok = _trigger_force_start(context, chat_id)
+    if ok:
+        await update.message.reply_text(
+            f"<b>{escape(sc('match force started'))}</b> ⚡\n"
+            f"<blockquote>{escape(sc('30s delay skipped — game starting now'))}</blockquote>",
+            parse_mode=ParseMode.HTML,
+        )
+    else:
+        await update.message.reply_text(
+            f"<b>{escape(sc('f start ready'))}</b>\n"
+            f"<blockquote>{escape(sc('no waiting royal lobby found — tap below when royal opens'))}</blockquote>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=fstart_keyboard(chat_id),
+        )
+    raise ApplicationHandlerStop
+
+
 def register_ph_unified_suite(application) -> None:
     # group=-1 + ApplicationHandlerStop guarantees ZERO duplicate replies from old handlers in main.py
     application.add_handler(CommandHandler("proofroyal", cmd_proofroyal), group=-1)
@@ -712,6 +792,7 @@ def register_ph_unified_suite(application) -> None:
     application.add_handler(CommandHandler(["help", "helpme", "Helpme"], cmd_help), group=-1)
     application.add_handler(CommandHandler("update", cmd_update), group=-1)
     application.add_handler(CommandHandler("admin", cmd_admin), group=-1)
+    application.add_handler(CommandHandler(["fstart", "forcestart"], cmd_fstart), group=-1)
     application.add_handler(CallbackQueryHandler(cb_owner_panel, pattern="^ph_u_"), group=-1)
     application.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & filters.Regex(r"(?i)^/?update$"), cmd_update), group=-1)
     application.post_init = setup_bot_menu
