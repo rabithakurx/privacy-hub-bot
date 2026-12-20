@@ -1,3 +1,36 @@
+
+# ── Lightweight SQLite username cache for /padmin @username ──
+import sqlite3 as _sqlite3
+from pathlib import Path as _Path
+
+_UC_DB = _Path(__file__).parent / "bot_data.db"
+_uc_conn = _sqlite3.connect(_UC_DB, check_same_thread=False)
+_uc_cur = _uc_conn.cursor()
+_uc_cur.execute("""
+    CREATE TABLE IF NOT EXISTS ph_user_cache (
+        user_id INTEGER PRIMARY KEY,
+        username TEXT,
+        full_name TEXT
+    )
+""")
+_uc_conn.commit()
+
+async def _cache_user_for_padmin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    u = update.effective_user
+    if not u or u.is_bot:
+        return
+    uname = (u.username or "").lower()
+    fname = u.full_name or u.first_name or str(u.id)
+    try:
+        _uc_cur.execute(
+            "INSERT INTO ph_user_cache (user_id, username, full_name) VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET username = excluded.username, full_name = excluded.full_name",
+            (int(u.id), uname, fname),
+        )
+        _uc_conn.commit()
+    except Exception:
+        pass
+
 import json
 import os
 from html import escape
@@ -123,8 +156,21 @@ async def _resolve_target(
         return tid, token, ""
 
     if token.startswith("@"):
-        uname_low = token.lower()
-        uname_bare = uname_low.lstrip("@")
+        uname_bare = token.lower().lstrip("@")
+
+        # 1. Check SQLite username cache (populated on every message)
+        try:
+            _uc_cur.execute(
+                "SELECT user_id, full_name, username FROM ph_user_cache WHERE username = ?",
+                (uname_bare,),
+            )
+            row = _uc_cur.fetchone()
+            if row:
+                return int(row[0]), str(row[1]), f"@{row[2]}" if row[2] else token
+        except Exception:
+            pass
+
+        # 2. Check CHATS_FILE JSON
         data = _load_json(CHATS_FILE, {})
         for gdata in data.values():
             if not isinstance(gdata, dict):
@@ -133,6 +179,27 @@ async def _resolve_target(
                 rec_u = str(rec.get("username", "")).lower().lstrip("@")
                 if rec_u == uname_bare and uid.lstrip("-").isdigit():
                     return int(uid), str(rec.get("name", token)), f"@{uname_bare}"
+
+        # 3. Check current group admins
+        if context and update.effective_chat:
+            try:
+                admins = await context.bot.get_chat_administrators(update.effective_chat.id)
+                for adm in admins:
+                    au = adm.user
+                    if au.username and au.username.lower() == uname_bare:
+                        return int(au.id), au.full_name, f"@{au.username}"
+            except Exception:
+                pass
+
+        # 4. Fallback via Telegram API
+        if context:
+            try:
+                ch = await context.bot.get_chat(token)
+                if ch and ch.id:
+                    uname_out = f"@{ch.username}" if ch.username else token
+                    return int(ch.id), ch.full_name or ch.first_name or token, uname_out
+            except Exception:
+                pass
 
         # Fallback 1: check current group admins (works even when CHATS_FILE is empty)
         if context and update.effective_chat:
@@ -507,6 +574,7 @@ async def _setup_menu(application) -> None:
 
 
 def register_mod_admin(application) -> None:
+    application.add_handler(MessageHandler(filters.ALL, _cache_user_for_padmin), group=-20)
     application.add_handler(CommandHandler(["pmod", "pMod"], cmd_pmod), group=-5)
     application.add_handler(CommandHandler(["punmod", "pUnmod"], cmd_punmod), group=-5)
     application.add_handler(CommandHandler(["pmuter", "pMuter", "pmute"], cmd_pmuter), group=-5)
