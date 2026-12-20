@@ -1,7 +1,7 @@
 import sqlite3
 import logging
 from pathlib import Path
-from telegram import Update, BotCommand
+from telegram import Update, BotCommand, BotCommandScopeDefault, BotCommandScopeAllGroupChats
 from telegram.ext import (
     ChatMemberHandler,
     CommandHandler,
@@ -12,7 +12,7 @@ from telegram.ext import (
 
 logger = logging.getLogger(__name__)
 
-# Uses a separate table inside bot_data.db — does NOT touch /rank, /me, or any existing tables
+# Separate table in bot_data.db — does NOT touch /rank, /me, or any existing data
 DB_PATH = Path(__file__).parent / "bot_data.db"
 conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 cursor = conn.cursor()
@@ -45,10 +45,11 @@ async def _is_admin(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user_id: i
         return False
 
 def _build_welcome_text(user) -> str:
-    safe_name = (user.first_name or "Friend").replace("<", "&lt;").replace(">", "&gt;")
-    mention = f'<a href="tg://user?id={user.id}">{safe_name}</a>'
+    # Official Telegram HTML mention (always clickable) + @username if available
+    mention = user.mention_html()
+    username_line = f" (@{user.username})" if user.username else ""
     return (
-        f"✨ <b>ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ᴘʀɪᴠᴀᴄʏ ʜᴜʙ, {mention}!</b>\n\n"
+        f"✨ <b>ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ᴘʀɪᴠᴀᴄʏ ʜᴜʙ, {mention}{username_line}!</b>\n\n"
         f"<blockquote>"
         f"ɢʟᴀᴅ ᴛᴏ ʜᴀᴠᴇ ʏᴏᴜ ʜᴇʀᴇ. sᴛᴀʏ ᴀᴄᴛɪᴠᴇ, ʀᴇsᴘᴇᴄᴛ ᴇᴠᴇʀʏᴏɴᴇ &amp; ᴇɴᴊᴏʏ ᴛʜᴇ ᴠɪʙᴇs."
         f"</blockquote>\n"
@@ -96,7 +97,6 @@ async def welcome_chat_member_update(update: Update, context: ContextTypes.DEFAU
             logger.warning(f"Welcome chat_member error: {e}")
 
 async def pwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handles /pwelcome on, /pwelcome off, or shows current status."""
     if not update.message or update.effective_chat.type not in ("group", "supergroup"):
         await update.message.reply_text("ᴜsᴇ <code>/pwelcome on</code> ᴏʀ <code>/pwelcome off</code> ɪɴ ʏᴏᴜʀ ɢʀᴏᴜᴘ.", parse_mode="HTML")
         return
@@ -122,7 +122,6 @@ async def pwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 async def pwelcome_text_trigger(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Also allows typing 'P welcome on' or 'P welcome off' without slash."""
     if not update.message or not update.message.text:
         return
     if update.effective_chat.type not in ("group", "supergroup"):
@@ -144,16 +143,17 @@ async def pwelcome_text_trigger(update: Update, context: ContextTypes.DEFAULT_TY
         _set_welcome(chat_id, False)
         await update.message.reply_text("⛔ <b>ᴡᴇʟᴄᴏᴍᴇ ᴍᴇssᴀɢᴇs ᴀʀᴇ ɴᴏᴡ ᴏꜰꜰ.</b>", parse_mode="HTML")
 
-async def _add_welcome_menu_cmd(app):
-    try:
-        existing = list(await app.bot.get_my_commands())
-        existing_names = {cmd.command for cmd in existing}
-        if "pwelcome" not in existing_names:
-            existing.append(BotCommand("pwelcome", "Turn group welcome on/off"))
-            await app.bot.set_my_commands(existing)
-            logger.info("Added /pwelcome to Telegram Menu Button")
-    except Exception as e:
-        logger.warning(f"Could not update menu commands: {e}")
+async def _sync_welcome_menu(context: ContextTypes.DEFAULT_TYPE):
+    """Force-adds /pwelcome to both Default and Group menu buttons after startup."""
+    for scope in (BotCommandScopeDefault(), BotCommandScopeAllGroupChats()):
+        try:
+            existing = list(await context.bot.get_my_commands(scope=scope))
+            names = {c.command for c in existing}
+            if "pwelcome" not in names:
+                existing.append(BotCommand("pwelcome", "Turn group welcome on/off"))
+                await context.bot.set_my_commands(existing, scope=scope)
+        except Exception as e:
+            logger.warning(f"Menu sync error ({scope}): {e}")
 
 def register_welcome(app):
     app.add_handler(CommandHandler("pwelcome", pwelcome_cmd), group=7)
@@ -173,10 +173,6 @@ def register_welcome(app):
         group=7,
     )
 
-    old_post_init = app.post_init
-    async def combined_post_init(application):
-        if old_post_init:
-            await old_post_init(application)
-        await _add_welcome_menu_cmd(application)
-
-    app.post_init = combined_post_init
+    # Runs 5 seconds after bot starts so it works reliably even with other post_init hooks
+    if app.job_queue:
+        app.job_queue.run_once(_sync_welcome_menu, when=5)
