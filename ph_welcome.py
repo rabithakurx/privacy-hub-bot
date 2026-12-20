@@ -30,12 +30,12 @@ except sqlite3.OperationalError:
     pass
 conn.commit()
 
-# Default welcome: small caps + quote + group name + clickable mention + User ID (NO username)
 DEFAULT_WELCOME = (
     "✨ <b>ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ {chat_title}, {mention}!</b>\n\n"
     "<blockquote>"
     "ɢʟᴀᴅ ᴛᴏ ʜᴀᴠᴇ ʏᴏᴜ ɪɴ {chat_title}. sᴛᴀʏ ᴀᴄᴛɪᴠᴇ, ʀᴇsᴘᴇᴄᴛ ᴇᴠᴇʀʏᴏɴᴇ &amp; ᴇɴᴊᴏʏ ᴛʜᴇ ᴠɪʙᴇs."
     "</blockquote>\n"
+    "<code>ᴜsᴇʀɴᴀᴍᴇ: {username}</code>\n"
     "<code>ɪᴅ: {id}</code>"
 )
 
@@ -73,12 +73,14 @@ def _build_welcome_text(user, chat_title: str, custom_text: str | None) -> str:
     mention = user.mention_html()
     safe_name = (user.first_name or "Friend").replace("<", "&lt;").replace(">", "&gt;")
     safe_title = (chat_title or "ᴘʀɪᴠᴀᴄʏ ʜᴜʙ").replace("<", "&lt;").replace(">", "&gt;")
+    username = f"@{user.username}" if user.username else "None"
     template = custom_text if custom_text else DEFAULT_WELCOME
 
     try:
         return template.format(
             mention=mention,
             name=safe_name,
+            username=username,
             id=user.id,
             chat_title=safe_title,
         )
@@ -86,11 +88,11 @@ def _build_welcome_text(user, chat_title: str, custom_text: str | None) -> str:
         return (
             f"<blockquote>{template}</blockquote>\n"
             f"{mention}\n"
+            f"<code>ᴜsᴇʀɴᴀᴍᴇ: {username}</code>\n"
             f"<code>ɪᴅ: {user.id}</code>"
         )
 
 async def welcome_new_member_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Triggers when Telegram posts a 'user joined' service message."""
     if not update.message or not update.message.new_chat_members:
         return
     if update.effective_chat.type not in ("group", "supergroup"):
@@ -109,12 +111,10 @@ async def welcome_new_member_msg(update: Update, context: ContextTypes.DEFAULT_T
                 _build_welcome_text(member, chat_title, custom_text),
                 parse_mode="HTML",
             )
-            logger.info(f"Sent welcome (service msg) to {member.id} in {update.effective_chat.id}")
         except Exception as e:
             logger.warning(f"Welcome send error: {e}")
 
 async def welcome_chat_member_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Triggers on chat_member update (even when join service messages are hidden)."""
     cm = update.chat_member
     if not cm or cm.chat.type not in ("group", "supergroup"):
         return
@@ -137,7 +137,6 @@ async def welcome_chat_member_update(update: Update, context: ContextTypes.DEFAU
                 text=_build_welcome_text(member, chat_title, custom_text),
                 parse_mode="HTML",
             )
-            logger.info(f"Sent welcome (chat_member) to {member.id} in {cm.chat.id}")
         except Exception as e:
             logger.warning(f"Welcome chat_member error: {e}")
 
@@ -145,29 +144,37 @@ async def _send_status(update: Update, chat_id: int, chat_title: str):
     enabled, custom_text = _get_settings(chat_id)
     status = "ᴏɴ" if enabled else "ᴏꜰꜰ"
     mode = "ᴄᴜsᴛᴏᴍ" if custom_text else "ᴅᴇꜰᴀᴜʟᴛ"
+    safe_title = (chat_title or "ᴘʀɪᴠᴀᴄʏ ʜᴜʙ").replace("<", "&lt;").replace(">", "&gt;")
     await update.message.reply_text(
-        f"<b>{chat_title} — ᴡᴇʟᴄᴏᴍᴇ</b>\n"
+        f"<blockquote>"
+        f"<b>{safe_title} — ᴡᴇʟᴄᴏᴍᴇ</b>\n"
         f"• sᴛᴀᴛᴜs: <b>{status}</b>\n"
         f"• ᴍᴏᴅᴇ: <b>{mode}</b>\n\n"
-        f"<code>P welcome on</code> / <code>/pwelcome on</code>\n"
-        f"<code>P welcome off</code> / <code>/pwelcome off</code>\n"
-        f"<code>P set welcome &lt;text&gt;</code> / <code>/psetwelcome &lt;text&gt;</code>\n"
-        f"<code>P welcome test</code> / <code>/pwelcome test</code>\n"
-        f"<code>P welcome reset</code> / <code>/pwelcome reset</code>",
+        f"<code>/pwelcome</code> — sᴛᴀᴛᴜs &amp; ᴄᴏᴍᴍᴀɴᴅs\n"
+        f"<code>/psetwelcome &lt;text&gt;</code> — sᴇᴛ ᴄᴜsᴛᴏᴍ\n"
+        f"<code>/pwelcome on</code> — ᴛᴜʀɴ ᴏɴ\n"
+        f"<code>/pwelcome off</code> — ᴛᴜʀɴ ᴏꜰꜰ\n"
+        f"<code>/pwelcome test</code> — ᴘʀᴇᴠɪᴇᴡ\n"
+        f"<code>/pwelcome reset</code> — ᴅᴇꜰᴀᴜʟᴛ\n\n"
+        f"<b>ᴛᴀɢs:</b> <code>{{mention}}</code>, <code>{{username}}</code>, <code>{{id}}</code>, <code>{{chat_title}}</code>, <code>{{name}}</code>"
+        f"</blockquote>",
         parse_mode="HTML",
     )
 
 async def pwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or update.effective_chat.type not in ("group", "supergroup"):
         await update.message.reply_text(
-            "ᴜsᴇ <code>/pwelcome on</code>, <code>/pwelcome off</code>, ᴏʀ <code>/psetwelcome &lt;text&gt;</code> ɪɴ ʏᴏᴜʀ ɢʀᴏᴜᴘ.",
+            "<blockquote>ᴜsᴇ <code>/pwelcome</code>, <code>/pwelcome on</code>, <code>/pwelcome off</code>, ᴏʀ <code>/psetwelcome &lt;text&gt;</code> ɪɴ ʏᴏᴜʀ ɢʀᴏᴜᴘ.</blockquote>",
             parse_mode="HTML",
         )
         return
 
     chat_id = update.effective_chat.id
     if not await _is_admin(context, chat_id, update.effective_user.id):
-        await update.message.reply_text("ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴄᴀɴ ᴍᴀɴᴀɢᴇ ᴡᴇʟᴄᴏᴍᴇ sᴇᴛᴛɪɴɢs.")
+        await update.message.reply_text(
+            "<blockquote>ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴄᴀɴ ᴍᴀɴᴀɢᴇ ᴡᴇʟᴄᴏᴍᴇ sᴇᴛᴛɪɴɢs.</blockquote>",
+            parse_mode="HTML",
+        )
         return
 
     arg = context.args[0].lower() if context.args else ""
@@ -175,13 +182,13 @@ async def pwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if arg == "on":
         _set_enabled(chat_id, True)
-        await update.message.reply_text("✅ <b>ᴡᴇʟᴄᴏᴍᴇ ɪs ɴᴏᴡ ᴏɴ.</b>", parse_mode="HTML")
+        await update.message.reply_text("<blockquote>✅ <b>ᴡᴇʟᴄᴏᴍᴇ ɪs ɴᴏᴡ ᴏɴ.</b></blockquote>", parse_mode="HTML")
     elif arg == "off":
         _set_enabled(chat_id, False)
-        await update.message.reply_text("⛔ <b>ᴡᴇʟᴄᴏᴍᴇ ɪs ɴᴏᴡ ᴏꜰꜰ.</b>", parse_mode="HTML")
+        await update.message.reply_text("<blockquote>⛔ <b>ᴡᴇʟᴄᴏᴍᴇ ɪs ɴᴏᴡ ᴏꜰꜰ.</b></blockquote>", parse_mode="HTML")
     elif arg == "reset":
         _set_custom_text(chat_id, None)
-        await update.message.reply_text("🔄 <b>ᴡᴇʟᴄᴏᴍᴇ ʀᴇsᴇᴛ ᴛᴏ ᴅᴇꜰᴀᴜʟᴛ.</b>", parse_mode="HTML")
+        await update.message.reply_text("<blockquote>🔄 <b>ᴡᴇʟᴄᴏᴍᴇ ʀᴇsᴇᴛ ᴛᴏ ᴅᴇꜰᴀᴜʟᴛ.</b></blockquote>", parse_mode="HTML")
     elif arg == "test":
         _, custom_text = _get_settings(chat_id)
         await update.message.reply_text(
@@ -197,20 +204,29 @@ async def psetwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     chat_id = update.effective_chat.id
     if not await _is_admin(context, chat_id, update.effective_user.id):
-        await update.message.reply_text("ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴄᴀɴ sᴇᴛ ᴛʜᴇ ᴡᴇʟᴄᴏᴍᴇ ᴍᴇssᴀɢᴇ.")
+        await update.message.reply_text(
+            "<blockquote>ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴄᴀɴ sᴇᴛ ᴛʜᴇ ᴡᴇʟᴄᴏᴍᴇ ᴍᴇssᴀɢᴇ.</blockquote>",
+            parse_mode="HTML",
+        )
         return
 
     if not context.args:
         await update.message.reply_text(
+            "<blockquote>"
             "ᴜsᴇ: <code>/psetwelcome ʏᴏᴜʀ ᴍᴇssᴀɢᴇ {mention}</code>\n"
-            "ᴛᴀɢs: <code>{mention}</code>, <code>{chat_title}</code>, <code>{name}</code>, <code>{id}</code>",
+            "ᴛᴀɢs: <code>{mention}</code>, <code>{username}</code>, <code>{id}</code>, <code>{chat_title}</code>, <code>{name}</code>\n"
+            "<i>ɪꜰ ᴍᴇᴍʙᴇʀ ʜᴀs ɴᴏ ᴜsᴇʀɴᴀᴍᴇ, <code>{username}</code> sʜᴏᴡs <b>None</b>.</i>"
+            "</blockquote>",
             parse_mode="HTML",
         )
         return
 
     new_text = update.message.text.split(None, 1)[1].strip()
     _set_custom_text(chat_id, new_text)
-    await update.message.reply_text("✅ <b>ᴄᴜsᴛᴏᴍ ᴡᴇʟᴄᴏᴍᴇ sᴀᴠᴇᴅ &amp; ᴛᴜʀɴᴇᴅ ᴏɴ.</b>", parse_mode="HTML")
+    await update.message.reply_text(
+        "<blockquote>✅ <b>ᴄᴜsᴛᴏᴍ ᴡᴇʟᴄᴏᴍᴇ sᴀᴠᴇᴅ &amp; ᴛᴜʀɴᴇᴅ ᴏɴ.</b></blockquote>",
+        parse_mode="HTML",
+    )
 
 async def p_welcome_text_trigger(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
@@ -230,13 +246,13 @@ async def p_welcome_text_trigger(update: Update, context: ContextTypes.DEFAULT_T
         await _send_status(update, chat_id, chat_title)
     elif low in ("p welcome on", "/p welcome on"):
         _set_enabled(chat_id, True)
-        await update.message.reply_text("✅ <b>ᴡᴇʟᴄᴏᴍᴇ ɪs ɴᴏᴡ ᴏɴ.</b>", parse_mode="HTML")
+        await update.message.reply_text("<blockquote>✅ <b>ᴡᴇʟᴄᴏᴍᴇ ɪs ɴᴏᴡ ᴏɴ.</b></blockquote>", parse_mode="HTML")
     elif low in ("p welcome off", "/p welcome off"):
         _set_enabled(chat_id, False)
-        await update.message.reply_text("⛔ <b>ᴡᴇʟᴄᴏᴍᴇ ɪs ɴᴏᴡ ᴏꜰꜰ.</b>", parse_mode="HTML")
+        await update.message.reply_text("<blockquote>⛔ <b>ᴡᴇʟᴄᴏᴍᴇ ɪs ɴᴏᴡ ᴏꜰꜰ.</b></blockquote>", parse_mode="HTML")
     elif low in ("p welcome reset", "/p welcome reset"):
         _set_custom_text(chat_id, None)
-        await update.message.reply_text("🔄 <b>ᴡᴇʟᴄᴏᴍᴇ ʀᴇsᴇᴛ ᴛᴏ ᴅᴇꜰᴀᴜʟᴛ.</b>", parse_mode="HTML")
+        await update.message.reply_text("<blockquote>🔄 <b>ᴡᴇʟᴄᴏᴍᴇ ʀᴇsᴇᴛ ᴛᴏ ᴅᴇꜰᴀᴜʟᴛ.</b></blockquote>", parse_mode="HTML")
     elif low in ("p welcome test", "/p welcome test"):
         _, custom_text = _get_settings(chat_id)
         await update.message.reply_text(
@@ -247,7 +263,10 @@ async def p_welcome_text_trigger(update: Update, context: ContextTypes.DEFAULT_T
         parts = raw.split(None, 3)
         if len(parts) >= 4:
             _set_custom_text(chat_id, parts[3].strip())
-            await update.message.reply_text("✅ <b>ᴄᴜsᴛᴏᴍ ᴡᴇʟᴄᴏᴍᴇ sᴀᴠᴇᴅ &amp; ᴛᴜʀɴᴇᴅ ᴏɴ.</b>", parse_mode="HTML")
+            await update.message.reply_text(
+                "<blockquote>✅ <b>ᴄᴜsᴛᴏᴍ ᴡᴇʟᴄᴏᴍᴇ sᴀᴠᴇᴅ &amp; ᴛᴜʀɴᴇᴅ ᴏɴ.</b></blockquote>",
+                parse_mode="HTML",
+            )
 
 async def _sync_welcome_menu(context: ContextTypes.DEFAULT_TYPE):
     cmds_to_add = [
@@ -270,7 +289,7 @@ async def _sync_welcome_menu(context: ContextTypes.DEFAULT_TYPE):
 
 def register_welcome(app):
     app.add_handler(CommandHandler("pwelcome", pwelcome_cmd), group=-2)
-    app.add_handler(CommandHandler("psetwelcome", psetwelcome_cmd), group=-2)
+    app.add_handler(CommandHandler(["psetwelcome", "psetwecome"], psetwelcome_cmd), group=-2)
     app.add_handler(
         MessageHandler(
             filters.TEXT & filters.Regex(r"(?i)^/?p\s+(welcome(\s+(on|off|test|reset))?|set\s+welcome\s+.+)$"),
