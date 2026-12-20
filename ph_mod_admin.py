@@ -124,13 +124,36 @@ async def _resolve_target(
 
     if token.startswith("@"):
         uname_low = token.lower()
+        uname_bare = uname_low.lstrip("@")
         data = _load_json(CHATS_FILE, {})
         for gdata in data.values():
             if not isinstance(gdata, dict):
                 continue
             for uid, rec in gdata.items():
-                if str(rec.get("username", "")).lower() == uname_low and uid.lstrip("-").isdigit():
-                    return int(uid), str(rec.get("name", token)), token
+                rec_u = str(rec.get("username", "")).lower().lstrip("@")
+                if rec_u == uname_bare and uid.lstrip("-").isdigit():
+                    return int(uid), str(rec.get("name", token)), f"@{uname_bare}"
+
+        # Fallback 1: check current group admins (works even when CHATS_FILE is empty)
+        if context and update.effective_chat:
+            try:
+                admins = await context.bot.get_chat_administrators(update.effective_chat.id)
+                for adm in admins:
+                    au = adm.user
+                    if au.username and au.username.lower() == uname_bare:
+                        return int(au.id), au.full_name, f"@{au.username}"
+            except Exception:
+                pass
+
+        # Fallback 2: resolve directly via Telegram API
+        if context:
+            try:
+                ch = await context.bot.get_chat(token)
+                if ch and ch.id:
+                    uname_out = f"@{ch.username}" if ch.username else token
+                    return int(ch.id), ch.full_name or ch.first_name or token, uname_out
+            except Exception:
+                pass
         if context is not None:
             try:
                 chat_obj = await context.bot.get_chat(token)
