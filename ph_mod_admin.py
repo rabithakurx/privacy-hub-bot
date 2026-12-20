@@ -233,6 +233,94 @@ async def _resolve_target(
     return None, "", ""
 
 
+
+# ── SQLite Moderation Logs (for /bans and /mutes) ──
+_uc_cur.execute("""
+    CREATE TABLE IF NOT EXISTS ph_mod_logs (
+        chat_id INTEGER,
+        target_id INTEGER,
+        action TEXT,
+        target_name TEXT,
+        by_id INTEGER,
+        by_name TEXT,
+        PRIMARY KEY (chat_id, target_id, action)
+    )
+""")
+_uc_conn.commit()
+
+def _log_mod_action(chat_id: int, target_id: int, action: str, target_name: str, by_id: int, by_name: str):
+    try:
+        if action in ("ban", "mute"):
+            _uc_cur.execute(
+                "INSERT INTO ph_mod_logs (chat_id, target_id, action, target_name, by_id, by_name) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(chat_id, target_id, action) DO UPDATE SET "
+                "target_name = excluded.target_name, by_id = excluded.by_id, by_name = excluded.by_name",
+                (int(chat_id), int(target_id), action, target_name, int(by_id), by_name),
+            )
+        elif action == "unban":
+            _uc_cur.execute("DELETE FROM ph_mod_logs WHERE chat_id = ? AND target_id = ? AND action = 'ban'", (int(chat_id), int(target_id)))
+        elif action == "unmute":
+            _uc_cur.execute("DELETE FROM ph_mod_logs WHERE chat_id = ? AND target_id = ? AND action = 'mute'", (int(chat_id), int(target_id)))
+        _uc_conn.commit()
+    except Exception:
+        pass
+
+async def cmd_helpers(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.message or update.effective_chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    r = _get_roles(update.effective_chat.id)
+    mods = r.get("mods", {})
+    muters = r.get("muters", {})
+    mod_lines = [f"• {_mention_html(int(uid), name, '')}" for uid, name in mods.items() if str(uid).isdigit()]
+    muter_lines = [f"• {_mention_html(int(uid), name, '')}" for uid, name in muters.items() if str(uid).isdigit()]
+    body = (
+        f"<b>{escape(_sc('Mods'))} ({len(mod_lines)})</b>
+"
+        + ("
+".join(mod_lines) if mod_lines else f"<i>{escape(_sc('none'))}</i>")
+        + f"
+
+<b>{escape(_sc('Muters'))} ({len(muter_lines)})</b>
+"
+        + ("
+".join(muter_lines) if muter_lines else f"<i>{escape(_sc('none'))}</i>")
+    )
+    await update.message.reply_text(_quote("Privacy Hub Helpers", body), parse_mode=ParseMode.HTML)
+    raise ApplicationHandlerStop
+
+async def cmd_bans(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.message or update.effective_chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    _uc_cur.execute(
+        "SELECT target_id, target_name, by_id, by_name FROM ph_mod_logs WHERE chat_id = ? AND action = 'ban'",
+        (int(update.effective_chat.id),),
+    )
+    rows = _uc_cur.fetchall()
+    if not rows:
+        await update.message.reply_text(_quote("Bans List", escape(_sc("no bans recorded yet."))), parse_mode=ParseMode.HTML)
+    else:
+        lines = [f"• {_mention_html(r[0], r[1], '')} — {escape(_sc('by'))} {_mention_html(r[2], r[3], '')}" for r in rows]
+        await update.message.reply_text(_quote(f"Bans ({len(rows)})", "
+".join(lines)), parse_mode=ParseMode.HTML)
+    raise ApplicationHandlerStop
+
+async def cmd_mutes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.message or update.effective_chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    _uc_cur.execute(
+        "SELECT target_id, target_name, by_id, by_name FROM ph_mod_logs WHERE chat_id = ? AND action = 'mute'",
+        (int(update.effective_chat.id),),
+    )
+    rows = _uc_cur.fetchall()
+    if not rows:
+        await update.message.reply_text(_quote("Mutes List", escape(_sc("no mutes recorded yet."))), parse_mode=ParseMode.HTML)
+    else:
+        lines = [f"• {_mention_html(r[0], r[1], '')} — {escape(_sc('by'))} {_mention_html(r[2], r[3], '')}" for r in rows]
+        await update.message.reply_text(_quote(f"Mutes ({len(rows)})", "
+".join(lines)), parse_mode=ParseMode.HTML)
+    raise ApplicationHandlerStop
+
 async def _do_grant(msg, chat, context, role: str, target_arg: Optional[str], update: Update):
     if not _is_owner(update):
         await msg.reply_text(_quote("Access Denied", escape(_sc("owner only."))), parse_mode=ParseMode.HTML)
@@ -401,12 +489,15 @@ async def _do_action(msg, chat, user, context, action: str, target_arg: Optional
     try:
         if action == "ban":
             await context.bot.ban_chat_member(chat.id, tid)
+            _log_mod_action(chat.id, tid, "ban", tname, user.id, user.full_name)
             await msg.reply_text(_quote("Banned", f"{mention} {escape(_sc('has been banned from the chat.'))}"), parse_mode=ParseMode.HTML)
         elif action == "unban":
             await context.bot.unban_chat_member(chat.id, tid, only_if_banned=True)
+            _log_mod_action(chat.id, tid, "unban", tname, user.id, user.full_name)
             await msg.reply_text(_quote("Unbanned", f"{mention} {escape(_sc('has been unbanned.'))}"), parse_mode=ParseMode.HTML)
         elif action == "mute":
-            await context.bot.restrict_chat_member(chat.id, tid, permissions=ChatPermissions(can_send_messages=False))
+            await context.bot.restrict_chat_member(chat.id, tid, permissions=ChatPermissions(can_send_messages=False), use_independent_chat_permissions=True)
+            _log_mod_action(chat.id, tid, "mute", tname, user.id, user.full_name)
             await msg.reply_text(_quote("Muted", f"{mention} {escape(_sc('has been muted in the chat.'))}"), parse_mode=ParseMode.HTML)
         elif action == "unmute":
             await context.bot.restrict_chat_member(
@@ -417,7 +508,9 @@ async def _do_action(msg, chat, user, context, action: str, target_arg: Optional
                     can_send_voice_notes=True, can_send_polls=True, can_send_other_messages=True,
                     can_add_web_page_previews=True,
                 ),
+                use_independent_chat_permissions=True,
             )
+            _log_mod_action(chat.id, tid, "unmute", tname, user.id, user.full_name)
             await msg.reply_text(_quote("Unmuted", f"{mention} {escape(_sc('has been unmuted.'))}"), parse_mode=ParseMode.HTML)
         elif action == "warn":
             warns = _load_json(WARNS_FILE, {})
@@ -580,6 +673,9 @@ def register_mod_admin(application) -> None:
     application.add_handler(CommandHandler(["pmuter", "pMuter", "pmute"], cmd_pmuter), group=-5)
     application.add_handler(CommandHandler(["punmuter", "pUnmuter"], cmd_punmuter), group=-5)
     application.add_handler(CommandHandler(["padmin", "pAdmin"], cmd_padmin), group=-5)
+    application.add_handler(CommandHandler("helpers", cmd_helpers), group=-5)
+    application.add_handler(CommandHandler("bans", cmd_bans), group=-5)
+    application.add_handler(CommandHandler("mutes", cmd_mutes), group=-5)
     application.add_handler(CommandHandler(["helpme", "help"], cmd_helpme), group=-5)
     application.add_handler(CommandHandler("update", cmd_update), group=-5)
     application.add_handler(
@@ -587,7 +683,7 @@ def register_mod_admin(application) -> None:
             filters.ChatType.GROUPS & filters.TEXT & filters.Regex(r"(?i)^(\.p|p!)"),
             handle_prefix_commands,
         ),
-        group=-1,
+        group=-15,
     )
     old_post_init = application.post_init
 
