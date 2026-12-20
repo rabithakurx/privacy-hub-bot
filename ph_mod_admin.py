@@ -275,16 +275,10 @@ async def cmd_helpers(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     mod_lines = [f"• {_mention_html(int(uid), name, '')}" for uid, name in mods.items() if str(uid).isdigit()]
     muter_lines = [f"• {_mention_html(int(uid), name, '')}" for uid, name in muters.items() if str(uid).isdigit()]
     body = (
-        f"<b>{escape(_sc('Mods'))} ({len(mod_lines)})</b>
-"
-        + ("
-".join(mod_lines) if mod_lines else f"<i>{escape(_sc('none'))}</i>")
-        + f"
-
-<b>{escape(_sc('Muters'))} ({len(muter_lines)})</b>
-"
-        + ("
-".join(muter_lines) if muter_lines else f"<i>{escape(_sc('none'))}</i>")
+        f"<b>{escape(_sc('Mods'))} ({len(mod_lines)})</b>\n"
+        + ("\n".join(mod_lines) if mod_lines else f"<i>{escape(_sc('none'))}</i>")
+        + f"\n\n<b>{escape(_sc('Muters'))} ({len(muter_lines)})</b>\n"
+        + ("\n".join(muter_lines) if muter_lines else f"<i>{escape(_sc('none'))}</i>")
     )
     await update.message.reply_text(_quote("Privacy Hub Helpers", body), parse_mode=ParseMode.HTML)
     raise ApplicationHandlerStop
@@ -301,8 +295,7 @@ async def cmd_bans(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(_quote("Bans List", escape(_sc("no bans recorded yet."))), parse_mode=ParseMode.HTML)
     else:
         lines = [f"• {_mention_html(r[0], r[1], '')} — {escape(_sc('by'))} {_mention_html(r[2], r[3], '')}" for r in rows]
-        await update.message.reply_text(_quote(f"Bans ({len(rows)})", "
-".join(lines)), parse_mode=ParseMode.HTML)
+        await update.message.reply_text(_quote(f"Bans ({len(rows)})", "\n".join(lines)), parse_mode=ParseMode.HTML)
     raise ApplicationHandlerStop
 
 async def cmd_mutes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -317,8 +310,7 @@ async def cmd_mutes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(_quote("Mutes List", escape(_sc("no mutes recorded yet."))), parse_mode=ParseMode.HTML)
     else:
         lines = [f"• {_mention_html(r[0], r[1], '')} — {escape(_sc('by'))} {_mention_html(r[2], r[3], '')}" for r in rows]
-        await update.message.reply_text(_quote(f"Mutes ({len(rows)})", "
-".join(lines)), parse_mode=ParseMode.HTML)
+        await update.message.reply_text(_quote(f"Mutes ({len(rows)})", "\n".join(lines)), parse_mode=ParseMode.HTML)
     raise ApplicationHandlerStop
 
 async def _do_grant(msg, chat, context, role: str, target_arg: Optional[str], update: Update):
