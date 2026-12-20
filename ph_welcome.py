@@ -109,7 +109,7 @@ async def welcome_new_member_msg(update: Update, context: ContextTypes.DEFAULT_T
         try:
             await update.message.reply_text(
                 _build_welcome_text(member, chat_title, custom_text),
-                parse_mode="HTML",
+                parse_mode="HTML", disable_web_page_preview=True,
             )
         except Exception as e:
             logger.warning(f"Welcome send error: {e}")
@@ -135,7 +135,7 @@ async def welcome_chat_member_update(update: Update, context: ContextTypes.DEFAU
             await context.bot.send_message(
                 chat_id=cm.chat.id,
                 text=_build_welcome_text(member, chat_title, custom_text),
-                parse_mode="HTML",
+                parse_mode="HTML", disable_web_page_preview=True,
             )
         except Exception as e:
             logger.warning(f"Welcome chat_member error: {e}")
@@ -158,14 +158,14 @@ async def _send_status(update: Update, chat_id: int, chat_title: str):
         f"<code>/pwelcome reset</code> — ᴅᴇꜰᴀᴜʟᴛ\n\n"
         f"<b>ᴛᴀɢs:</b> <code>{{mention}}</code>, <code>{{username}}</code>, <code>{{id}}</code>, <code>{{chat_title}}</code>, <code>{{name}}</code>"
         f"</blockquote>",
-        parse_mode="HTML",
+        parse_mode="HTML", disable_web_page_preview=True,
     )
 
 async def pwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or update.effective_chat.type not in ("group", "supergroup"):
         await update.message.reply_text(
             "<blockquote>ᴜsᴇ <code>/pwelcome</code>, <code>/pwelcome on</code>, <code>/pwelcome off</code>, ᴏʀ <code>/psetwelcome &lt;text&gt;</code> ɪɴ ʏᴏᴜʀ ɢʀᴏᴜᴘ.</blockquote>",
-            parse_mode="HTML",
+            parse_mode="HTML", disable_web_page_preview=True,
         )
         return
 
@@ -173,7 +173,7 @@ async def pwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _is_admin(context, chat_id, update.effective_user.id):
         await update.message.reply_text(
             "<blockquote>ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴄᴀɴ ᴍᴀɴᴀɢᴇ ᴡᴇʟᴄᴏᴍᴇ sᴇᴛᴛɪɴɢs.</blockquote>",
-            parse_mode="HTML",
+            parse_mode="HTML", disable_web_page_preview=True,
         )
         return
 
@@ -193,7 +193,7 @@ async def pwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         _, custom_text = _get_settings(chat_id)
         await update.message.reply_text(
             _build_welcome_text(update.effective_user, chat_title, custom_text),
-            parse_mode="HTML",
+            parse_mode="HTML", disable_web_page_preview=True,
         )
     else:
         await _send_status(update, chat_id, chat_title)
@@ -206,7 +206,7 @@ async def psetwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _is_admin(context, chat_id, update.effective_user.id):
         await update.message.reply_text(
             "<blockquote>ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴄᴀɴ sᴇᴛ ᴛʜᴇ ᴡᴇʟᴄᴏᴍᴇ ᴍᴇssᴀɢᴇ.</blockquote>",
-            parse_mode="HTML",
+            parse_mode="HTML", disable_web_page_preview=True,
         )
         return
 
@@ -226,14 +226,14 @@ async def psetwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "ᴏʀ <b>ʀᴇᴘʟʏ</b> ᴛᴏ ᴀɴʏ ᴍᴇssᴀɢᴇ ᴡɪᴛʜ <code>/psetwelcome</code>\n"
             "ᴛᴀɢs: <code>{mention}</code>, <code>{username}</code>, <code>{id}</code>, <code>{chat_title}</code>, <code>{name}</code>"
             "</blockquote>",
-            parse_mode="HTML",
+            parse_mode="HTML", disable_web_page_preview=True,
         )
         return
 
     _set_custom_text(chat_id, new_text)
     await update.message.reply_text(
         "<blockquote>✅ <b>ᴄᴜsᴛᴏᴍ ᴡᴇʟᴄᴏᴍᴇ sᴀᴠᴇᴅ &amp; ᴛᴜʀɴᴇᴅ ᴏɴ.</b></blockquote>",
-        parse_mode="HTML",
+        parse_mode="HTML", disable_web_page_preview=True,
     )
 
 async def p_welcome_text_trigger(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -265,7 +265,7 @@ async def p_welcome_text_trigger(update: Update, context: ContextTypes.DEFAULT_T
         _, custom_text = _get_settings(chat_id)
         await update.message.reply_text(
             _build_welcome_text(update.effective_user, chat_title, custom_text),
-            parse_mode="HTML",
+            parse_mode="HTML", disable_web_page_preview=True,
         )
     elif low in ("p set welcome", "/p set welcome") and update.message.reply_to_message:
         r = update.message.reply_to_message
@@ -274,7 +274,7 @@ async def p_welcome_text_trigger(update: Update, context: ContextTypes.DEFAULT_T
             _set_custom_text(chat_id, txt)
             await update.message.reply_text(
                 "<blockquote>✅ <b>ᴄᴜsᴛᴏᴍ ᴡᴇʟᴄᴏᴍᴇ sᴀᴠᴇᴅ &amp; ᴛᴜʀɴᴇᴅ ᴏɴ.</b></blockquote>",
-                parse_mode="HTML",
+                parse_mode="HTML", disable_web_page_preview=True,
             )
     elif low.startswith("p set welcome ") or low.startswith("/p set welcome "):
         raw_html = update.message.text_html or raw
@@ -283,7 +283,7 @@ async def p_welcome_text_trigger(update: Update, context: ContextTypes.DEFAULT_T
             _set_custom_text(chat_id, parts[3].strip())
             await update.message.reply_text(
                 "<blockquote>✅ <b>ᴄᴜsᴛᴏᴍ ᴡᴇʟᴄᴏᴍᴇ sᴀᴠᴇᴅ &amp; ᴛᴜʀɴᴇᴅ ᴏɴ.</b></blockquote>",
-                parse_mode="HTML",
+                parse_mode="HTML", disable_web_page_preview=True,
             )
 
 async def _sync_welcome_menu(context: ContextTypes.DEFAULT_TYPE):
