@@ -210,18 +210,26 @@ async def psetwelcome_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    if not context.args:
+    reply = update.message.reply_to_message
+    new_text = None
+
+    if reply:
+        new_text = (reply.text_html or reply.caption_html or reply.text or reply.caption or "").strip()
+    elif context.args:
+        raw_html = update.message.text_html or update.message.text
+        new_text = raw_html.split(None, 1)[1].strip()
+
+    if not new_text:
         await update.message.reply_text(
             "<blockquote>"
             "ᴜsᴇ: <code>/psetwelcome ʏᴏᴜʀ ᴍᴇssᴀɢᴇ {mention}</code>\n"
-            "ᴛᴀɢs: <code>{mention}</code>, <code>{username}</code>, <code>{id}</code>, <code>{chat_title}</code>, <code>{name}</code>\n"
-            "<i>ɪꜰ ᴍᴇᴍʙᴇʀ ʜᴀs ɴᴏ ᴜsᴇʀɴᴀᴍᴇ, <code>{username}</code> sʜᴏᴡs <b>None</b>.</i>"
+            "ᴏʀ <b>ʀᴇᴘʟʏ</b> ᴛᴏ ᴀɴʏ ᴍᴇssᴀɢᴇ ᴡɪᴛʜ <code>/psetwelcome</code>\n"
+            "ᴛᴀɢs: <code>{mention}</code>, <code>{username}</code>, <code>{id}</code>, <code>{chat_title}</code>, <code>{name}</code>"
             "</blockquote>",
             parse_mode="HTML",
         )
         return
 
-    new_text = update.message.text.split(None, 1)[1].strip()
     _set_custom_text(chat_id, new_text)
     await update.message.reply_text(
         "<blockquote>✅ <b>ᴄᴜsᴛᴏᴍ ᴡᴇʟᴄᴏᴍᴇ sᴀᴠᴇᴅ &amp; ᴛᴜʀɴᴇᴅ ᴏɴ.</b></blockquote>",
@@ -259,8 +267,18 @@ async def p_welcome_text_trigger(update: Update, context: ContextTypes.DEFAULT_T
             _build_welcome_text(update.effective_user, chat_title, custom_text),
             parse_mode="HTML",
         )
+    elif low in ("p set welcome", "/p set welcome") and update.message.reply_to_message:
+        r = update.message.reply_to_message
+        txt = (r.text_html or r.caption_html or r.text or r.caption or "").strip()
+        if txt:
+            _set_custom_text(chat_id, txt)
+            await update.message.reply_text(
+                "<blockquote>✅ <b>ᴄᴜsᴛᴏᴍ ᴡᴇʟᴄᴏᴍᴇ sᴀᴠᴇᴅ &amp; ᴛᴜʀɴᴇᴅ ᴏɴ.</b></blockquote>",
+                parse_mode="HTML",
+            )
     elif low.startswith("p set welcome ") or low.startswith("/p set welcome "):
-        parts = raw.split(None, 3)
+        raw_html = update.message.text_html or raw
+        parts = raw_html.split(None, 3)
         if len(parts) >= 4:
             _set_custom_text(chat_id, parts[3].strip())
             await update.message.reply_text(
@@ -292,7 +310,7 @@ def register_welcome(app):
     app.add_handler(CommandHandler(["psetwelcome", "psetwecome"], psetwelcome_cmd), group=-2)
     app.add_handler(
         MessageHandler(
-            filters.TEXT & filters.Regex(r"(?i)^/?p\s+(welcome(\s+(on|off|test|reset))?|set\s+welcome\s+.+)$"),
+            filters.TEXT & filters.Regex(r"(?i)^/?p\s+(welcome(\s+(on|off|test|reset))?|set\s+welcome(\s+.+)?)$"),
             p_welcome_text_trigger,
         ),
         group=-2,
